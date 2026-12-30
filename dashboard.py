@@ -751,7 +751,7 @@ def main() -> None:
     qp_query = st.query_params.get("q")
     if qp_query and st.session_state.recommended_movies is None:
         try:
-            qp_count = max(1, min(20, int(st.query_params.get("n", 5))))
+            qp_count = max(1, min(8, int(st.query_params.get("n", 5))))
         except ValueError:
             qp_count = 5
         try:
@@ -816,7 +816,7 @@ def main() -> None:
         top_n = st.number_input(
             "Recommended count",
             min_value=1,
-            max_value=20,
+            max_value=8,
             value=5,
             step=1,
         )
