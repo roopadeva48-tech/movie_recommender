@@ -4,9 +4,12 @@ Run locally with:
     streamlit run dashboard.py
 """
 
+import base64
 import html
 import time
+from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import requests
 import streamlit as st
@@ -15,45 +18,31 @@ API_BASE_URL = "http://127.0.0.1:8000"
 REQUEST_TIMEOUT_SECONDS = 10
 AUTO_SLIDE_SECONDS = 3
 GRID_COLUMNS = 4
+STICKER_DIR = Path("assets/stickers")
 
-THEMES: dict[str, dict[str, str]] = {
-    "Dark Cinema": {
-        "app_bg": "radial-gradient(circle at 65% 20%, #15171e 0%, #0b0c10 60%, #070709 100%)",
-        "sidebar_bg": "#0d0e13",
-        "text": "#f8fafc",
-        "muted": "#94a3b8",
-        "card_bg": "rgba(255, 255, 255, 0.025)",
-        "card_border": "rgba(255, 255, 255, 0.2)",
-        "accent": "#f5c518",
-    },
-    "Midnight": {
-        "app_bg": "radial-gradient(circle at 60% 15%, #111c33 0%, #090d16 65%, #05070c 100%)",
-        "sidebar_bg": "#080c14",
-        "text": "#f1f5f9",
-        "muted": "#94a3b8",
-        "card_bg": "rgba(56, 189, 248, 0.04)",
-        "card_border": "rgba(56, 189, 248, 0.22)",
-        "accent": "#38bdf8",
-    },
-    "Light": {
-        "app_bg": "#f8fafc",
-        "sidebar_bg": "#f1f5f9",
-        "text": "#0f172a",
-        "muted": "#475569",
-        "card_bg": "#ffffff",
-        "card_border": "rgba(15, 23, 42, 0.18)",
-        "accent": "#d97706",
-    },
-}
+STICKER_PLACEMENTS: list[dict[str, str]] = [
+    {"file": "sticker_1.png", "side": "left", "top": "70px", "edge": "18px", "width": "115px", "rot": "-8deg"},
+    {"file": "sticker_3.png", "side": "left", "top": "295px", "edge": "14px", "width": "120px", "rot": "7deg"},
+    {"file": "sticker_4.png", "side": "left", "top": "520px", "edge": "22px", "width": "110px", "rot": "-6deg"},
+    {"file": "sticker_8.png", "side": "left", "top": "720px", "edge": "16px", "width": "125px", "rot": "5deg"},
+    {"file": "sticker_5.png", "side": "right", "top": "65px", "edge": "18px", "width": "120px", "rot": "8deg"},
+    {"file": "sticker_9.png", "side": "right", "top": "300px", "edge": "20px", "width": "105px", "rot": "-6deg"},
+    {"file": "sticker_6.png", "side": "right", "top": "535px", "edge": "18px", "width": "105px", "rot": "9deg"},
+    {"file": "sticker_10.png", "side": "right", "top": "725px", "edge": "16px", "width": "125px", "rot": "-5deg"},
+]
 
 
 def _build_wireframe_movies(count: int = 5, prefix: str = "Movie") -> list[dict[str, Any]]:
     """Build neutral wireframe placeholder items (Movie 1..Movie N)."""
     return [
         {
+            "movie_id": f"ID-{i:03d}",
             "title": f"{prefix} {i}",
             "genres": "Genre 1  Genre 2",
+            "director": "Director Name",
+            "rating": "-- / 10",
             "overview": f"Wireframe plot overview placeholder for {prefix} {i}.",
+            "poster_url": "",
             "match_score": None,
             "tag": "WIREFRAME",
         }
@@ -61,195 +50,264 @@ def _build_wireframe_movies(count: int = 5, prefix: str = "Movie") -> list[dict[
     ]
 
 
-def _get_theme_css(theme_name: str) -> str:
-    """Build CSS for the active theme and hide the top fixed Streamlit bar."""
-    t = THEMES.get(theme_name, THEMES["Dark Cinema"])
-    return f"""
+APP_CSS = """
 <style>
-    /* Remove fixed top header bar, Deploy button, and menu */
-    header[data-testid="stHeader"] {{
-        background: transparent !important;
-        height: 0 !important;
-        min-height: 0 !important;
-    }}
+    /* Hide top Streamlit bar, Deploy button, menu, and sidebar */
+    header[data-testid="stHeader"],
     [data-testid="stToolbar"],
     [data-testid="stDecoration"],
-    #MainMenu {{
+    [data-testid="stSidebar"],
+    #MainMenu {
         display: none !important;
-    }}
+    }
 
-    .stApp {{
-        background: {t["app_bg"]};
-        color: {t["text"]};
-    }}
-    .block-container {{
+    .stApp {
+        background: radial-gradient(circle at 65% 20%, #15171e 0%, #0b0c10 60%, #070709 100%);
+        color: #f8fafc;
+    }
+    .block-container {
         padding-top: 1.5rem;
         padding-bottom: 3rem;
         max-width: 1200px;
-    }}
-    [data-testid="stSidebar"] {{
-        background-color: {t["sidebar_bg"]};
-        border-right: 1px solid {t["card_border"]};
-    }}
+    }
 
-    @keyframes fadeInUp {{
-        from {{ opacity: 0; transform: translateY(14px); }}
-        to {{ opacity: 1; transform: translateY(0); }}
-    }}
-    @keyframes shimmerSweep {{
-        0% {{ background-position: -600px 0; }}
-        100% {{ background-position: 600px 0; }}
-    }}
+    @keyframes fadeInUp {
+        from { opacity: 0; transform: translateY(14px); }
+        to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes shimmerSweep {
+        0% { background-position: -600px 0; }
+        100% { background-position: 600px 0; }
+    }
 
-    .skeleton-hero {{
+    .skeleton-hero {
         border-radius: 18px;
         padding: 2rem;
         background: linear-gradient(90deg, #121318 25%, #1d1f27 50%, #121318 75%);
         background-size: 1200px 100%;
         animation: shimmerSweep 1.2s infinite linear;
-        border: 1px dashed {t["card_border"]};
+        border: 1px dashed rgba(255, 255, 255, 0.2);
         min-height: 240px;
         margin-bottom: 1.2rem;
-    }}
-    .skeleton-card {{
+    }
+    .skeleton-card {
         border-radius: 12px;
         height: 190px;
         background: linear-gradient(90deg, #121318 25%, #1d1f27 50%, #121318 75%);
         background-size: 1200px 100%;
         animation: shimmerSweep 1.2s infinite linear;
-        border: 1px dashed {t["card_border"]};
-    }}
-    .loader-pill {{
+        border: 1px dashed rgba(255, 255, 255, 0.2);
+    }
+    .loader-pill {
         display: inline-flex;
         align-items: center;
         gap: 0.5rem;
         padding: 0.4rem 0.95rem;
         border-radius: 999px;
-        background: {t["card_bg"]};
-        border: 1px solid {t["card_border"]};
-        color: {t["text"]};
+        background: rgba(255, 255, 255, 0.04);
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        color: #f8fafc;
         font-size: 0.84rem;
         font-weight: 600;
         margin-bottom: 1rem;
-    }}
+    }
 
-    .hero-content {{
+    .hero-content {
         padding: 0.75rem 0.5rem;
         animation: fadeInUp 0.45s ease-out both;
-    }}
-    button[kind="tertiary"] {{
+    }
+    .hero-layout {
+        display: flex;
+        align-items: center;
+        gap: 1.5rem;
+    }
+    .hero-photo-box {
+        width: 300px;
+        min-width: 300px;
+        height: 195px;
+        border-radius: 12px;
+        border: 1px dashed rgba(255, 255, 255, 0.25);
+        background: rgba(255, 255, 255, 0.03);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #64748b;
+        font-size: 0.78rem;
+        text-align: center;
+        overflow: hidden;
+    }
+    .hero-photo-box img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+    button[kind="tertiary"] {
         border: none !important;
         background: transparent !important;
         box-shadow: none !important;
-        color: {t["muted"]} !important;
+        color: #94a3b8 !important;
         font-size: 2rem !important;
         padding: 0.25rem !important;
-    }}
-    button[kind="tertiary"]:hover {{
-        color: {t["text"]} !important;
+    }
+    button[kind="tertiary"]:hover {
+        color: #ffffff !important;
         background: transparent !important;
-    }}
-    .timeline-marker {{
+    }
+    .timeline-marker {
         display: flex;
         align-items: center;
         gap: 0.55rem;
         font-size: 0.85rem;
         font-weight: 600;
-        color: {t["muted"]};
+        color: #94a3b8;
         margin-bottom: 0.65rem;
-    }}
-    .timeline-dot {{
+    }
+    .timeline-dot {
         width: 8px;
         height: 8px;
         border-radius: 50%;
-        background: {t["accent"]};
-    }}
-    .hero-title-row {{
+        background: #f5c518;
+    }
+    .hero-title-row {
         display: flex;
         align-items: flex-start;
         gap: 1rem;
         margin-bottom: 0.55rem;
-    }}
-    .hero-index {{
+    }
+    .hero-index {
         font-size: 3.2rem;
         font-weight: 200;
         line-height: 0.95;
-        color: {t["muted"]};
-    }}
-    .hero-movie-title {{
+        color: #94a3b8;
+    }
+    .hero-movie-title {
         font-size: 2rem;
         font-weight: 700;
         line-height: 1.15;
-        color: {t["text"]};
+        color: #f8fafc;
         margin: 0;
-    }}
-    .spec-badge {{
+    }
+    .spec-badge {
         display: inline-block;
         padding: 0.14rem 0.5rem;
         margin-right: 0.35rem;
         border-radius: 4px;
         font-size: 0.7rem;
         font-weight: 600;
-        border: 1px solid {t["card_border"]};
-        color: {t["text"]};
-        background: {t["card_bg"]};
-    }}
-    .hero-overview {{
-        color: {t["muted"]};
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        color: #f8fafc;
+        background: rgba(255, 255, 255, 0.04);
+    }
+    .hero-overview {
+        color: #94a3b8;
         font-size: 0.94rem;
         line-height: 1.55;
         margin-top: 0.8rem;
         max-width: 600px;
-    }}
+    }
 
-    .poster-wrap {{
+    .poster-wrap {
         animation: fadeInUp 0.45s ease-out both;
-    }}
-    .poster-num {{
+    }
+    .poster-link {
+        text-decoration: none !important;
+        color: inherit !important;
+        display: block;
+    }
+    .poster-num {
         font-size: 0.78rem;
         font-weight: 600;
-        color: {t["muted"]};
+        color: #94a3b8;
         margin-bottom: 0.35rem;
-    }}
-    .poster-card {{
+    }
+    .poster-card {
         border-radius: 12px;
-        padding: 1rem 0.85rem;
-        height: 195px;
+        padding: 0.75rem;
+        height: 270px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        background: {t["card_bg"]};
-        border: 1px dashed {t["card_border"]};
+        background: rgba(255, 255, 255, 0.025);
+        border: 1px dashed rgba(255, 255, 255, 0.2);
         transition: transform 0.2s ease, border-color 0.2s ease;
-        margin-bottom: 0.45rem;
-    }}
-    .poster-card:hover {{
+        cursor: pointer;
+    }
+    .poster-photo-slot {
+        width: 100%;
+        height: 150px;
+        border-radius: 8px;
+        border: 1px dashed rgba(255, 255, 255, 0.18);
+        background: rgba(255, 255, 255, 0.02);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #64748b;
+        font-size: 0.75rem;
+        overflow: hidden;
+        position: relative;
+    }
+    .poster-photo-slot img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+    .detail-photo-box {
+        width: 100%;
+        height: 360px;
+        border-radius: 14px;
+        border: 1px dashed rgba(255, 255, 255, 0.25);
+        background: rgba(255, 255, 255, 0.03);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        color: #64748b;
+        font-size: 0.9rem;
+        overflow: hidden;
+    }
+    .side-sticker {
+        position: fixed;
+        pointer-events: none;
+        user-select: none;
+        z-index: 1;
+        opacity: 0.92;
+        filter: drop-shadow(0 10px 20px rgba(0, 0, 0, 0.65));
+    }
+    @media (max-width: 1440px) {
+        .side-sticker {
+            display: none;
+        }
+    }
+    .poster-card:hover {
         transform: translateY(-4px);
-        border-color: {t["accent"]};
-    }}
-    .poster-card-active {{
-        border: 1.5px solid {t["accent"]};
-    }}
-    .poster-tag {{
+        border-color: #f5c518;
+    }
+    .poster-card-active {
+        border: 1.5px solid #f5c518;
+    }
+    .poster-tag {
         align-self: flex-end;
         font-size: 0.65rem;
         font-weight: 700;
         letter-spacing: 0.05em;
         padding: 0.16rem 0.42rem;
         border-radius: 4px;
-        border: 1px solid {t["card_border"]};
-        color: {t["text"]};
-    }}
-    .poster-title {{
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        color: #f8fafc;
+    }
+    .poster-title {
         font-size: 1rem;
         font-weight: 700;
-        color: {t["text"]};
-    }}
-    .poster-genres {{
+        color: #f8fafc;
+    }
+    .poster-genres {
         font-size: 0.74rem;
-        color: {t["muted"]};
+        color: #94a3b8;
         margin-top: 0.25rem;
-    }}
+    }
 </style>
 """
 
@@ -319,50 +377,103 @@ def _render_loading_animation() -> None:
     placeholder.empty()
 
 
+@st.cache_data(show_spinner=False)
+def _load_sticker_data_uri(filename: str) -> str:
+    """Load a sticker PNG from assets/stickers as a base64 data URI."""
+    path = STICKER_DIR / filename
+    if not path.exists():
+        return ""
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
+
+def _render_side_stickers() -> None:
+    """Render extracted cinema stickers in the empty left and right page margins."""
+    tags: list[str] = []
+    for item in STICKER_PLACEMENTS:
+        uri = _load_sticker_data_uri(item["file"])
+        if not uri:
+            continue
+        side_prop = f'{item["side"]}: {item["edge"]};'
+        style = (
+            f'top: {item["top"]}; {side_prop} width: {item["width"]}; '
+            f'transform: rotate({item["rot"]});'
+        )
+        tags.append(
+            f'<img src="{uri}" class="side-sticker" style="{style}" alt="" />'
+        )
+    if tags:
+        st.markdown("".join(tags), unsafe_allow_html=True)
+
+
+def _get_poster_url(movie: dict[str, Any]) -> str:
+    """Return a poster/image URL from a movie dict if present."""
+    for key in ("poster_url", "image_url", "image", "poster", "backdrop_url"):
+        val = movie.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    return ""
+
+
 def _render_hero_content(
     movie: dict[str, Any],
     index: int,
     section_label: str,
 ) -> None:
-    """Render the featured movie details inside the hero box."""
+    """Render the featured movie details with poster/photo slot inside the hero box."""
     title = html.escape(str(movie.get("title", "Movie")))
     genres = html.escape(str(movie.get("genres", "Genre 1  Genre 2")).strip())
     overview = html.escape(str(movie.get("overview", "")).strip())
     tag = html.escape(str(movie.get("tag", "WIREFRAME")))
+    poster_url = _get_poster_url(movie)
     score = movie.get("match_score")
     score_badge = (
         f'<span class="spec-badge">{float(score):.1f}% Match</span>'
         if score is not None
         else '<span class="spec-badge">Score: --.-%</span>'
     )
+    photo_inner = (
+        f'<img src="{html.escape(poster_url)}" alt="{title}" />'
+        if poster_url
+        else "<span>Movie Photo<br/>Placeholder</span>"
+    )
 
     st.markdown(
         f"""
         <div class="hero-content">
-            <div class="timeline-marker">
-                <span class="timeline-dot"></span>
-                <span>{html.escape(section_label)} • Auto-advances every {AUTO_SLIDE_SECONDS}s</span>
-            </div>
-            <div class="hero-title-row">
-                <div class="hero-index">{index + 1:02d}</div>
-                <div>
-                    <h1 class="hero-movie-title">{title}</h1>
-                    <div style="margin-top: 0.45rem;">
-                        <span class="spec-badge">{tag}</span>
-                        {score_badge}
-                        <span style="font-size:0.82rem; opacity:0.75;">{genres}</span>
+            <div class="hero-layout">
+                <div class="hero-photo-box">{photo_inner}</div>
+                <div style="flex: 1;">
+                    <div class="timeline-marker">
+                        <span class="timeline-dot"></span>
+                        <span>{html.escape(section_label)} • Auto-advances every {AUTO_SLIDE_SECONDS}s</span>
                     </div>
+                    <div class="hero-title-row">
+                        <div class="hero-index">{index + 1:02d}</div>
+                        <div>
+                            <h1 class="hero-movie-title">{title}</h1>
+                            <div style="margin-top: 0.45rem;">
+                                <span class="spec-badge">{tag}</span>
+                                {score_badge}
+                                <span style="font-size:0.82rem; opacity:0.75;">{genres}</span>
+                            </div>
+                        </div>
+                    </div>
+                    <p class="hero-overview">{overview}</p>
                 </div>
             </div>
-            <p class="hero-overview">{overview}</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
 
-def _render_movie_grid(movies: list[dict[str, Any]], active_idx: int) -> None:
-    """Render all movies in a clean row-and-column grid (4 columns per row)."""
+def _render_movie_grid(
+    movies: list[dict[str, Any]],
+    active_idx: int,
+    query_name: str | None = None,
+) -> None:
+    """Render all movies in a clean clickable row-and-column grid (no buttons)."""
     for row_start in range(0, len(movies), GRID_COLUMNS):
         row_items = list(enumerate(movies))[row_start : row_start + GRID_COLUMNS]
         cols = st.columns(GRID_COLUMNS, gap="medium")
@@ -379,114 +490,102 @@ def _render_movie_grid(movies: list[dict[str, Any]], active_idx: int) -> None:
             active_class = "poster-card-active" if is_active else ""
             delay = f"{0.05 * pos:.2f}s"
 
+            params: dict[str, Any] = {"movie_idx": idx}
+            if query_name:
+                params["q"] = query_name
+                params["n"] = len(movies)
+            href = f"?{urlencode(params)}"
+
+            poster_url = _get_poster_url(movie)
+            photo_inner = (
+                f'<img src="{html.escape(poster_url)}" alt="{title}" />'
+                if poster_url
+                else "<span>Movie Photo</span>"
+            )
+
             with col:
                 st.markdown(
                     f"""
-                    <div class="poster-wrap" style="animation-delay: {delay};">
-                        <div class="poster-num">{idx + 1:02d} {'• Active' if is_active else ''}</div>
-                        <div class="poster-card {active_class}">
-                            <span class="poster-tag">{html.escape(badge_text)}</span>
-                            <div>
-                                <div class="poster-title">{title}</div>
-                                <div class="poster-genres">{genres}</div>
+                    <a href="{html.escape(href)}" target="_self" class="poster-link">
+                        <div class="poster-wrap" style="animation-delay: {delay};">
+                            <div class="poster-num">{idx + 1:02d} {'• Active' if is_active else ''}</div>
+                            <div class="poster-card {active_class}">
+                                <div class="poster-photo-slot">{photo_inner}</div>
+                                <div style="display:flex; justify-content:space-between; align-items:flex-end; gap:0.5rem;">
+                                    <div>
+                                        <div class="poster-title">{title}</div>
+                                        <div class="poster-genres">{genres}</div>
+                                    </div>
+                                    <span class="poster-tag">{html.escape(badge_text)}</span>
+                                </div>
                             </div>
                         </div>
-                    </div>
+                    </a>
                     """,
                     unsafe_allow_html=True,
                 )
-                if st.button(
-                    "Viewing" if is_active else f"Select {idx + 1:02d}",
-                    key=f"select_movie_{idx}",
-                    use_container_width=True,
-                    disabled=is_active,
-                ):
-                    st.session_state.hero_idx = idx
-                    st.session_state.skip_next_auto = True
-                    st.rerun()
 
 
-def _render_sidebar() -> str:
-    """Render left navigation page buttons and return the active page."""
-    current = st.session_state.current_page
-    with st.sidebar:
-        if st.button(
-            "Dashboard",
-            key="nav_dashboard",
-            type="primary" if current == "Dashboard" else "secondary",
-            use_container_width=True,
-        ):
-            st.session_state.current_page = "Dashboard"
-            st.rerun()
+def _render_movie_details_page(movie: dict[str, Any], idx: int) -> None:
+    """Render the dedicated Movie Details page when a movie card is clicked."""
+    if st.button("← Back to Dashboard", type="tertiary"):
+        if "movie_idx" in st.query_params:
+            del st.query_params["movie_idx"]
+        st.rerun()
 
-        if st.button(
-            "Settings",
-            key="nav_settings",
-            type="primary" if current == "Settings" else "secondary",
-            use_container_width=True,
-        ):
-            st.session_state.current_page = "Settings"
-            st.rerun()
+    title = str(movie.get("title", f"Movie {idx + 1}"))
+    movie_id = str(movie.get("movie_id") or movie.get("id") or f"ID-{idx + 1:03d}")
+    genres = str(movie.get("genres", "N/A"))
+    director = str(movie.get("director", "N/A"))
+    rating = str(movie.get("rating") or movie.get("vote_average") or "-- / 10")
+    match_score = movie.get("match_score")
+    overview = str(movie.get("overview", "No plot overview available."))
+    poster_url = _get_poster_url(movie)
 
-    return st.session_state.current_page
-
-
-def _render_settings_page(api_online: bool, title_count: int) -> None:
-    """Render theme, playback, API, and app details on the Settings page."""
-    st.title("Settings")
+    st.title(title)
 
     with st.container(border=True):
-        st.subheader("Appearance & Theme")
-        selected_theme = st.selectbox(
-            "Color theme",
-            options=list(THEMES.keys()),
-            index=list(THEMES.keys()).index(st.session_state.theme_name),
-        )
-        if selected_theme != st.session_state.theme_name:
-            st.session_state.theme_name = selected_theme
-            st.rerun()
+        photo_col, info_col = st.columns([1.2, 2.8], gap="large")
+        with photo_col:
+            if poster_url:
+                st.image(poster_url, use_container_width=True)
+            else:
+                st.markdown(
+                    '<div class="detail-photo-box">Movie Photo Placeholder</div>',
+                    unsafe_allow_html=True,
+                )
 
-    with st.container(border=True):
-        st.subheader("Showcase Playback")
-        auto_play = st.toggle(
-            f"Auto-advance every {AUTO_SLIDE_SECONDS}s",
-            value=st.session_state.auto_play,
-        )
-        if auto_play != st.session_state.auto_play:
-            st.session_state.auto_play = auto_play
-            st.rerun()
+        with info_col:
+            c1, c2, c3, c4 = st.columns(4)
+            c1.metric("Movie ID", movie_id)
+            c2.metric("Genre", genres.split()[0] if genres.strip() else "N/A")
+            c3.metric("Director", director)
+            c4.metric(
+                "Rating",
+                f"{rating}" if match_score is None else f"{rating} ({float(match_score):.1f}% Match)",
+            )
 
-    with st.container(border=True):
-        st.subheader("Backend & Cache")
-        st.text(f"API Base URL: {API_BASE_URL}")
-        st.text(f"Status: {'Connected' if api_online else 'Offline'} ({title_count:,} titles)")
-        if st.button("Refresh Movie List", use_container_width=False):
-            fetch_titles.clear()
-            st.rerun()
-
-    with st.container(border=True):
-        st.subheader("About")
-        st.markdown(
-            "- **App:** Smart Movie Recommender\n"
-            "- **Algorithm:** TF-IDF Vectorization + Cosine Similarity (2x genre weight)\n"
-            f"- **Streamlit Version:** `{st.__version__}`"
-        )
+            st.divider()
+            st.markdown(f"**Movie Name:** {title}")
+            st.markdown(f"**Movie ID:** `{movie_id}`")
+            st.markdown(f"**Genre:** {genres}")
+            st.markdown(f"**Director:** {director}")
+            st.markdown(f"**Rating:** {rating}")
+            st.markdown(f"**Overview:** {overview}")
 
 
-def _render_showcase_carousel(
+def _render_hero_box(
     showcase_movies: list[dict[str, Any]],
-    auto_play: bool,
     section_label: str,
-    grid_heading: str,
 ) -> None:
-    """Render the auto-advancing hero box and movie grid."""
+    """Render the auto-advancing hero box with left/right borderless icons."""
     count = len(showcase_movies)
     if count == 0:
         return
 
     if st.session_state.get("skip_next_auto"):
         st.session_state.skip_next_auto = False
-    elif auto_play and st.session_state.get("carousel_primed"):
+    elif st.session_state.get("carousel_primed"):
         st.session_state.hero_idx = (st.session_state.hero_idx + 1) % count
     else:
         st.session_state.carousel_primed = True
@@ -524,10 +623,6 @@ def _render_showcase_carousel(
                 st.session_state.skip_next_auto = True
                 st.rerun()
 
-    if count > 1:
-        st.markdown(f"#### {grid_heading}")
-        _render_movie_grid(showcase_movies, active_idx)
-
 
 def main() -> None:
     """Render the Smart Movie Recommender dashboard."""
@@ -535,15 +630,11 @@ def main() -> None:
         page_title="Smart Movie Recommender",
         page_icon="🎬",
         layout="wide",
-        initial_sidebar_state="expanded",
+        initial_sidebar_state="collapsed",
     )
+    st.markdown(APP_CSS, unsafe_allow_html=True)
+    _render_side_stickers()
 
-    if "current_page" not in st.session_state:
-        st.session_state.current_page = "Dashboard"
-    if "theme_name" not in st.session_state:
-        st.session_state.theme_name = "Dark Cinema"
-    if "auto_play" not in st.session_state:
-        st.session_state.auto_play = True
     if "hero_idx" not in st.session_state:
         st.session_state.hero_idx = 0
     if "has_loaded" not in st.session_state:
@@ -553,27 +644,36 @@ def main() -> None:
     if "recommended_for" not in st.session_state:
         st.session_state.recommended_for = None
 
-    st.markdown(_get_theme_css(st.session_state.theme_name), unsafe_allow_html=True)
-
-    titles: list[str] = []
     api_error: str | None = None
     try:
-        titles = fetch_titles()
+        fetch_titles()
     except requests.RequestException as exc:
         api_error = f"API offline at `{API_BASE_URL}` ({exc})."
     except RuntimeError as exc:
         api_error = str(exc)
 
-    api_online = api_error is None
-    page = _render_sidebar()
-
-    if page == "Settings":
-        _render_settings_page(api_online=api_online, title_count=len(titles))
-        return
-
-    if not st.session_state.has_loaded:
-        _render_loading_animation()
-        st.session_state.has_loaded = True
+    # Restore query-based recommendations if returning from a card link
+    qp_query = st.query_params.get("q")
+    if qp_query and st.session_state.recommended_movies is None:
+        try:
+            qp_count = max(1, min(20, int(st.query_params.get("n", 5))))
+        except ValueError:
+            qp_count = 5
+        if api_error:
+            st.session_state.recommended_movies = _build_wireframe_movies(
+                qp_count,
+                prefix="Recommendation",
+            )
+            st.session_state.recommended_for = str(qp_query)
+        else:
+            try:
+                res = fetch_recommendations(str(qp_query), top_n=qp_count)
+                st.session_state.recommended_movies = [
+                    {**r, "tag": "MATCH"} for r in res.get("recommendations", [])
+                ]
+                st.session_state.recommended_for = str(res.get("movie", qp_query))
+            except (requests.RequestException, RuntimeError):
+                pass
 
     if st.session_state.recommended_movies is not None:
         showcase_movies = st.session_state.recommended_movies
@@ -585,29 +685,26 @@ def main() -> None:
         section_label = "Top 5 Showcase"
         grid_heading = "Top 5 Movies"
 
-    auto_play = st.session_state.auto_play
-    if auto_play:
-        @st.fragment(run_every=AUTO_SLIDE_SECONDS)
-        def _auto_carousel_fragment() -> None:
-            _render_showcase_carousel(
-                showcase_movies,
-                auto_play=True,
-                section_label=section_label,
-                grid_heading=grid_heading,
-            )
+    # Dedicated Movie Details page when a card is clicked
+    if "movie_idx" in st.query_params:
+        try:
+            detail_idx = int(st.query_params["movie_idx"]) % len(showcase_movies)
+        except (ValueError, ZeroDivisionError):
+            detail_idx = 0
+        _render_movie_details_page(showcase_movies[detail_idx], detail_idx)
+        return
 
-        _auto_carousel_fragment()
-    else:
-        _render_showcase_carousel(
-            showcase_movies,
-            auto_play=False,
-            section_label=section_label,
-            grid_heading=grid_heading,
-        )
+    if not st.session_state.has_loaded:
+        _render_loading_animation()
+        st.session_state.has_loaded = True
 
-    st.divider()
+    @st.fragment(run_every=AUTO_SLIDE_SECONDS)
+    def _auto_carousel_fragment() -> None:
+        _render_hero_box(showcase_movies, section_label=section_label)
 
-    # Bottom user input: 1) Movie name, 2) Recommended count, 3) Recommend button
+    _auto_carousel_fragment()
+
+    # User input directly under the hero box: 1) Movie name, 2) Count, 3) Recommend
     name_col, count_col, btn_col = st.columns([3.5, 1.3, 1.2], vertical_alignment="bottom")
     with name_col:
         user_movie = st.text_input(
@@ -633,9 +730,7 @@ def main() -> None:
         cleaned_movie = user_movie.strip()
         if not cleaned_movie:
             st.warning("Please enter a movie name.")
-            return
-
-        if api_error:
+        elif api_error:
             st.warning(
                 f"API offline at `{API_BASE_URL}` — showing {int(top_n)} wireframe "
                 f"recommendations for '{cleaned_movie}'."
@@ -648,38 +743,46 @@ def main() -> None:
             st.session_state.hero_idx = 0
             st.session_state.skip_next_auto = True
             st.rerun()
+        else:
+            try:
+                with st.spinner(f"Finding top {int(top_n)} matches for '{cleaned_movie}'..."):
+                    result = fetch_recommendations(cleaned_movie, top_n=int(top_n))
+            except requests.RequestException as exc:
+                st.error(f"Connection error while fetching recommendations: {exc}")
+                return
+            except RuntimeError as exc:
+                st.error(str(exc))
+                return
 
-        try:
-            with st.spinner(f"Finding top {int(top_n)} matches for '{cleaned_movie}'..."):
-                result = fetch_recommendations(cleaned_movie, top_n=int(top_n))
-        except requests.RequestException as exc:
-            st.error(f"Connection error while fetching recommendations: {exc}")
-            return
-        except RuntimeError as exc:
-            st.error(str(exc))
-            return
+            matched_movie = str(result.get("movie", cleaned_movie))
+            raw_recommendations = result.get("recommendations", [])
 
-        matched_movie = str(result.get("movie", cleaned_movie))
-        raw_recommendations = result.get("recommendations", [])
+            seen_titles: set[str] = {matched_movie.strip().lower()}
+            recommendations: list[dict[str, Any]] = []
+            for rec in raw_recommendations:
+                rec_title = str(rec.get("title", "")).strip()
+                key = rec_title.lower()
+                if rec_title and key not in seen_titles:
+                    seen_titles.add(key)
+                    recommendations.append({**rec, "tag": "MATCH"})
 
-        seen_titles: set[str] = {matched_movie.strip().lower()}
-        recommendations: list[dict[str, Any]] = []
-        for rec in raw_recommendations:
-            rec_title = str(rec.get("title", "")).strip()
-            key = rec_title.lower()
-            if rec_title and key not in seen_titles:
-                seen_titles.add(key)
-                recommendations.append({**rec, "tag": "MATCH"})
+            if not recommendations:
+                st.info(f"No recommendations found for **{matched_movie}**.")
+            else:
+                st.session_state.recommended_movies = recommendations
+                st.session_state.recommended_for = matched_movie
+                st.session_state.hero_idx = 0
+                st.session_state.skip_next_auto = True
+                st.rerun()
 
-        if not recommendations:
-            st.info(f"No recommendations found for **{matched_movie}**.")
-            return
-
-        st.session_state.recommended_movies = recommendations
-        st.session_state.recommended_for = matched_movie
-        st.session_state.hero_idx = 0
-        st.session_state.skip_next_auto = True
-        st.rerun()
+    if len(showcase_movies) > 1:
+        st.divider()
+        st.markdown(f"#### {grid_heading}")
+        _render_movie_grid(
+            showcase_movies,
+            st.session_state.hero_idx % len(showcase_movies),
+            query_name=st.session_state.recommended_for,
+        )
 
 
 if __name__ == "__main__":
