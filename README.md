@@ -1,4 +1,4 @@
-﻿# Smart Movie Recommender
+<img width="1457" height="877" alt="image" src="https://github.com/user-attachments/assets/a0253a5d-ed92-4aba-a120-fecd8775865c" />﻿# Smart Movie Recommender
 
 A fast, end-to-end **content-based movie recommendation system** powered by **TF-IDF Vectorization + Cosine Similarity**, served through a **FastAPI** backend and an interactive **Streamlit** dashboard.
 
@@ -31,7 +31,7 @@ We built a lightweight, cold-start-friendly **content-based recommender** that w
 
 > **Coming soon:** A short walkthrough video explaining the problem, architecture, and live demo will be attached here.
 
-- **Video link:** `[Watch Demo Video](ADD_VIDEO_URL_HERE)` 
+- **Video link:** https://youtu.be/CVM5uLkbwL0 
 
 ---
 
