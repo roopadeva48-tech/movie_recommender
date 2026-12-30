@@ -14,15 +14,16 @@ import streamlit as st
 API_BASE_URL = "http://127.0.0.1:8000"
 REQUEST_TIMEOUT_SECONDS = 10
 AUTO_SLIDE_SECONDS = 3
+GRID_COLUMNS = 4
 
 
-def _build_wireframe_movies(count: int = 5) -> list[dict[str, Any]]:
+def _build_wireframe_movies(count: int = 5, prefix: str = "Movie") -> list[dict[str, Any]]:
     """Build neutral wireframe placeholder items (Movie 1..Movie N)."""
     return [
         {
-            "title": f"Movie {i}",
+            "title": f"{prefix} {i}",
             "genres": "Genre 1  Genre 2",
-            "overview": f"Wireframe plot overview placeholder for Movie {i}.",
+            "overview": f"Wireframe plot overview placeholder for {prefix} {i}.",
             "match_score": None,
             "tag": "WIREFRAME",
         }
@@ -62,7 +63,7 @@ CINEMATIC_CSS = """
         background-size: 1200px 100%;
         animation: shimmerSweep 1.2s infinite linear;
         border: 1px dashed rgba(255, 255, 255, 0.16);
-        min-height: 260px;
+        min-height: 240px;
         margin-bottom: 1.2rem;
     }
     .skeleton-card {
@@ -201,10 +202,14 @@ CINEMATIC_CSS = """
         background: rgba(255, 255, 255, 0.025);
         border: 1px dashed rgba(255, 255, 255, 0.2);
         transition: transform 0.2s ease, border-color 0.2s ease;
+        margin-bottom: 0.45rem;
     }
     .poster-card:hover {
         transform: translateY(-4px);
         border-color: #f5c518;
+    }
+    .poster-card-active {
+        border: 1.5px solid #f5c518;
     }
     .poster-tag {
         align-self: flex-end;
@@ -225,17 +230,6 @@ CINEMATIC_CSS = """
         font-size: 0.74rem;
         color: #94a3b8;
         margin-top: 0.25rem;
-    }
-    .genre-pill {
-        display: inline-block;
-        padding: 0.18rem 0.55rem;
-        margin: 0.15rem 0.28rem 0.15rem 0;
-        border-radius: 999px;
-        font-size: 0.74rem;
-        font-weight: 500;
-        background-color: rgba(255, 255, 255, 0.06);
-        color: #cbd5e1;
-        border: 1px solid rgba(255, 255, 255, 0.18);
     }
 </style>
 """
@@ -289,24 +283,16 @@ def fetch_recommendations(title: str, top_n: int = 5) -> dict[str, Any]:
     return payload
 
 
-def _format_genre_pills(genres: str) -> str:
-    """Render space-separated genres as styled HTML pills."""
-    tokens = [token.strip() for token in genres.split() if token.strip()]
-    if not tokens:
-        return '<span class="genre-pill">Genre</span>'
-    return "".join(f'<span class="genre-pill">{html.escape(token)}</span>' for token in tokens)
-
-
 def _render_loading_animation() -> None:
     """Display an animated wireframe shimmer skeleton on initial load."""
     placeholder = st.empty()
     with placeholder.container():
         st.markdown(
-            '<div class="loader-pill">Loading Top 5 Showcase...</div>',
+            '<div class="loader-pill">Loading Movie Showcase...</div>',
             unsafe_allow_html=True,
         )
         st.markdown('<div class="skeleton-hero"></div>', unsafe_allow_html=True)
-        cols = st.columns(4)
+        cols = st.columns(GRID_COLUMNS)
         for col in cols:
             with col:
                 st.markdown('<div class="skeleton-card"></div>', unsafe_allow_html=True)
@@ -314,7 +300,11 @@ def _render_loading_animation() -> None:
     placeholder.empty()
 
 
-def _render_hero_content(movie: dict[str, Any], index: int) -> None:
+def _render_hero_content(
+    movie: dict[str, Any],
+    index: int,
+    section_label: str,
+) -> None:
     """Render the featured movie details inside the hero box."""
     title = html.escape(str(movie.get("title", "Movie")))
     genres = html.escape(str(movie.get("genres", "Genre 1  Genre 2")).strip())
@@ -332,7 +322,7 @@ def _render_hero_content(movie: dict[str, Any], index: int) -> None:
         <div class="hero-content">
             <div class="timeline-marker">
                 <span class="timeline-dot"></span>
-                <span>Top 5 Showcase • Auto-advances every {AUTO_SLIDE_SECONDS}s</span>
+                <span>{html.escape(section_label)} • Auto-advances every {AUTO_SLIDE_SECONDS}s</span>
             </div>
             <div class="hero-title-row">
                 <div class="hero-index">{index + 1:02d}</div>
@@ -352,59 +342,53 @@ def _render_hero_content(movie: dict[str, Any], index: int) -> None:
     )
 
 
-def _render_top5_strip(movies: list[dict[str, Any]], active_idx: int) -> None:
-    """Render the remaining 4 showcase cards (excluding the active hero movie)."""
-    other_movies = [(idx, movie) for idx, movie in enumerate(movies) if idx != active_idx]
-    cols = st.columns(len(other_movies), gap="medium")
-    for pos, (col, (idx, movie)) in enumerate(zip(cols, other_movies)):
-        title = html.escape(str(movie.get("title", f"Movie {idx + 1}")))
-        genres = html.escape(str(movie.get("genres", "Genre 1 · Genre 2")))
-        tag = html.escape(str(movie.get("tag", "WIREFRAME")))
-        delay = f"{0.06 * pos:.2f}s"
+def _render_movie_grid(movies: list[dict[str, Any]], active_idx: int) -> None:
+    """Render all movies in a clean row-and-column grid (4 columns per row)."""
+    for row_start in range(0, len(movies), GRID_COLUMNS):
+        row_items = list(enumerate(movies))[row_start : row_start + GRID_COLUMNS]
+        cols = st.columns(GRID_COLUMNS, gap="medium")
+        for pos, (col, (idx, movie)) in enumerate(zip(cols, row_items)):
+            title = html.escape(str(movie.get("title", f"Movie {idx + 1}")))
+            genres = html.escape(str(movie.get("genres", "Genre 1 · Genre 2")))
+            score = movie.get("match_score")
+            badge_text = (
+                f"{float(score):.1f}% Match"
+                if score is not None
+                else str(movie.get("tag", "WIREFRAME"))
+            )
+            is_active = idx == active_idx
+            active_class = "poster-card-active" if is_active else ""
+            delay = f"{0.05 * pos:.2f}s"
 
-        with col:
-            st.markdown(
-                f"""
-                <div class="poster-wrap" style="animation-delay: {delay};">
-                    <div class="poster-num">{idx + 1:02d}</div>
-                    <div class="poster-card">
-                        <span class="poster-tag">{tag}</span>
-                        <div>
-                            <div class="poster-title">{title}</div>
-                            <div class="poster-genres">{genres}</div>
+            with col:
+                st.markdown(
+                    f"""
+                    <div class="poster-wrap" style="animation-delay: {delay};">
+                        <div class="poster-num">{idx + 1:02d} {'• Active' if is_active else ''}</div>
+                        <div class="poster-card {active_class}">
+                            <span class="poster-tag">{html.escape(badge_text)}</span>
+                            <div>
+                                <div class="poster-title">{title}</div>
+                                <div class="poster-genres">{genres}</div>
+                            </div>
                         </div>
                     </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
-            )
-            if st.button(f"Select {idx + 1:02d}", key=f"select_top_{idx}", use_container_width=True):
-                st.session_state.hero_idx = idx
-                st.session_state.skip_next_auto = True
-                st.rerun()
+                    """,
+                    unsafe_allow_html=True,
+                )
+                if st.button(
+                    "Viewing" if is_active else f"Select {idx + 1:02d}",
+                    key=f"select_movie_{idx}",
+                    use_container_width=True,
+                    disabled=is_active,
+                ):
+                    st.session_state.hero_idx = idx
+                    st.session_state.skip_next_auto = True
+                    st.rerun()
 
 
-def _render_recommendation_card(rank: int, movie: dict[str, Any]) -> None:
-    """Render a bordered recommendation card with match score metric."""
-    title = str(movie.get("title", f"Recommendation {rank}"))
-    genres = str(movie.get("genres", "")).strip()
-    overview = str(movie.get("overview", "")).strip() or "No plot overview available."
-    raw_score = float(movie.get("match_score", 0.0))
-    clamped_progress = min(max(raw_score / 100.0, 0.0), 1.0)
-
-    with st.container(border=True):
-        info_col, score_col = st.columns([4, 1.3], vertical_alignment="top")
-        with info_col:
-            st.markdown(f"**#{rank:02d} — {title}**")
-            st.markdown(_format_genre_pills(genres), unsafe_allow_html=True)
-            st.caption(overview)
-        with score_col:
-            st.metric(label="Match Score", value=f"{raw_score:.1f}%")
-            st.progress(clamped_progress)
-
-
-def _render_sidebar(api_online: bool, title_count: int) -> tuple[int, bool]:
-    """Render sidebar controls and return (top_n, auto_play)."""
+def _render_sidebar(api_online: bool, title_count: int) -> bool:
+    """Render sidebar controls and return auto_play."""
     with st.sidebar:
         st.header("Controls")
         if api_online:
@@ -416,35 +400,25 @@ def _render_sidebar(api_online: bool, title_count: int) -> tuple[int, bool]:
             f"Auto-advance every {AUTO_SLIDE_SECONDS}s",
             value=True,
         )
-        top_n = st.slider(
-            "Recommendations count",
-            min_value=1,
-            max_value=20,
-            value=5,
-            step=1,
-        )
-
-        if st.button("Replay Loading Animation", use_container_width=True):
-            st.session_state.has_loaded = False
-            st.rerun()
 
         if st.button("Refresh Movie List", use_container_width=True):
             fetch_titles.clear()
             st.rerun()
 
-        st.divider()
-        st.caption("TF-IDF + Cosine Similarity (2x genre weight) • FastAPI & Streamlit")
-
-    return top_n, auto_play
+    return auto_play
 
 
 def _render_showcase_carousel(
     showcase_movies: list[dict[str, Any]],
-    is_live: bool,
     auto_play: bool,
-) -> str:
-    """Render the auto-advancing Top 5 showcase and return the featured title."""
+    section_label: str,
+    grid_heading: str,
+) -> None:
+    """Render the auto-advancing hero box and movie grid."""
     count = len(showcase_movies)
+    if count == 0:
+        return
+
     if st.session_state.get("skip_next_auto"):
         st.session_state.skip_next_auto = False
     elif auto_play and st.session_state.get("carousel_primed"):
@@ -472,7 +446,7 @@ def _render_showcase_carousel(
                 st.session_state.skip_next_auto = True
                 st.rerun()
         with body_col:
-            _render_hero_content(featured_movie, active_idx)
+            _render_hero_content(featured_movie, active_idx, section_label=section_label)
         with right_col:
             if st.button(
                 "›",
@@ -485,9 +459,9 @@ def _render_showcase_carousel(
                 st.session_state.skip_next_auto = True
                 st.rerun()
 
-    st.markdown("#### Top 5 Movies")
-    _render_top5_strip(showcase_movies, active_idx)
-    return str(featured_movie["title"])
+    if count > 1:
+        st.markdown(f"#### {grid_heading}")
+        _render_movie_grid(showcase_movies, active_idx)
 
 
 def main() -> None:
@@ -503,6 +477,10 @@ def main() -> None:
         st.session_state.hero_idx = 0
     if "has_loaded" not in st.session_state:
         st.session_state.has_loaded = False
+    if "recommended_movies" not in st.session_state:
+        st.session_state.recommended_movies = None
+    if "recommended_for" not in st.session_state:
+        st.session_state.recommended_for = None
 
     if not st.session_state.has_loaded:
         _render_loading_animation()
@@ -513,12 +491,12 @@ def main() -> None:
     try:
         titles = fetch_titles()
     except requests.RequestException as exc:
-        api_error = f"API offline at `{API_BASE_URL}` ({exc}). Showing wireframe placeholders."
+        api_error = f"API offline at `{API_BASE_URL}` ({exc})."
     except RuntimeError as exc:
         api_error = str(exc)
 
     api_online = api_error is None
-    top_n, auto_play = _render_sidebar(api_online=api_online, title_count=len(titles))
+    auto_play = _render_sidebar(api_online=api_online, title_count=len(titles))
 
     status_label = (
         f"Live API • {len(titles):,} Titles" if api_online else "Wireframe Mode"
@@ -533,42 +511,51 @@ def main() -> None:
         unsafe_allow_html=True,
     )
 
-    if api_online and titles:
-        unique_titles = list(dict.fromkeys(t.strip() for t in titles if t and t.strip()))
-        showcase_movies = [
-            {
-                "title": t,
-                "genres": "Loaded from API",
-                "overview": "Select Recommend below to compute similar movies from the trained model.",
-                "match_score": None,
-                "tag": "LIVE",
-            }
-            for t in unique_titles[:5]
-        ]
-        available_titles = unique_titles
+    if st.session_state.recommended_movies is not None:
+        showcase_movies = st.session_state.recommended_movies
+        matched_name = st.session_state.recommended_for or "Your Movie"
+        section_label = f"Recommended for {matched_name}"
+        grid_heading = f"Recommended Movies for {matched_name}"
     else:
         showcase_movies = _build_wireframe_movies(5)
-        available_titles = [m["title"] for m in showcase_movies]
+        section_label = "Top 5 Showcase"
+        grid_heading = "Top 5 Movies"
 
-    # Auto-advancing 3-second fragment for the Top 5 showcase
     if auto_play:
         @st.fragment(run_every=AUTO_SLIDE_SECONDS)
         def _auto_carousel_fragment() -> None:
-            _render_showcase_carousel(showcase_movies, is_live=api_online, auto_play=True)
+            _render_showcase_carousel(
+                showcase_movies,
+                auto_play=True,
+                section_label=section_label,
+                grid_heading=grid_heading,
+            )
 
         _auto_carousel_fragment()
     else:
-        _render_showcase_carousel(showcase_movies, is_live=api_online, auto_play=False)
+        _render_showcase_carousel(
+            showcase_movies,
+            auto_play=False,
+            section_label=section_label,
+            grid_heading=grid_heading,
+        )
 
     st.divider()
 
-    # Searchable recommender input
-    search_col, btn_col = st.columns([4, 1.3], vertical_alignment="bottom")
-    with search_col:
-        selected_title = st.selectbox(
-            "Select a movie",
-            options=available_titles,
-            index=0,
+    # Bottom user input: 1) Movie name, 2) Recommended count, 3) Recommend button
+    name_col, count_col, btn_col = st.columns([3.5, 1.3, 1.2], vertical_alignment="bottom")
+    with name_col:
+        user_movie = st.text_input(
+            "Enter a movie name",
+            placeholder="Type a movie title (e.g. The Dark Knight)",
+        )
+    with count_col:
+        top_n = st.number_input(
+            "Recommended count",
+            min_value=1,
+            max_value=20,
+            value=5,
+            step=1,
         )
     with btn_col:
         recommend_clicked = st.button(
@@ -577,14 +564,29 @@ def main() -> None:
             use_container_width=True,
         )
 
-    if recommend_clicked and selected_title:
-        if api_error:
-            st.error(api_error)
+    if recommend_clicked:
+        cleaned_movie = user_movie.strip()
+        if not cleaned_movie:
+            st.warning("Please enter a movie name.")
             return
 
+        if api_error:
+            st.warning(
+                f"API offline at `{API_BASE_URL}` — showing {int(top_n)} wireframe "
+                f"recommendations for '{cleaned_movie}'."
+            )
+            st.session_state.recommended_movies = _build_wireframe_movies(
+                int(top_n),
+                prefix="Recommendation",
+            )
+            st.session_state.recommended_for = cleaned_movie
+            st.session_state.hero_idx = 0
+            st.session_state.skip_next_auto = True
+            st.rerun()
+
         try:
-            with st.spinner(f"Finding top {top_n} matches for '{selected_title}'..."):
-                result = fetch_recommendations(selected_title, top_n=top_n)
+            with st.spinner(f"Finding top {int(top_n)} matches for '{cleaned_movie}'..."):
+                result = fetch_recommendations(cleaned_movie, top_n=int(top_n))
         except requests.RequestException as exc:
             st.error(f"Connection error while fetching recommendations: {exc}")
             return
@@ -592,25 +594,27 @@ def main() -> None:
             st.error(str(exc))
             return
 
-        matched_movie = result.get("movie", selected_title)
+        matched_movie = str(result.get("movie", cleaned_movie))
         raw_recommendations = result.get("recommendations", [])
 
-        seen_titles: set[str] = {str(matched_movie).strip().lower()}
+        seen_titles: set[str] = {matched_movie.strip().lower()}
         recommendations: list[dict[str, Any]] = []
         for rec in raw_recommendations:
             rec_title = str(rec.get("title", "")).strip()
             key = rec_title.lower()
             if rec_title and key not in seen_titles:
                 seen_titles.add(key)
-                recommendations.append(rec)
+                recommendations.append({**rec, "tag": "MATCH"})
 
         if not recommendations:
             st.info(f"No recommendations found for **{matched_movie}**.")
             return
 
-        st.markdown(f"### Top {len(recommendations)} Matches for **{matched_movie}**")
-        for rank, movie in enumerate(recommendations, start=1):
-            _render_recommendation_card(rank, movie)
+        st.session_state.recommended_movies = recommendations
+        st.session_state.recommended_for = matched_movie
+        st.session_state.hero_idx = 0
+        st.session_state.skip_next_auto = True
+        st.rerun()
 
 
 if __name__ == "__main__":
