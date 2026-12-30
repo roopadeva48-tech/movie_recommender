@@ -54,10 +54,6 @@ CINEMATIC_CSS = """
         0% { background-position: -600px 0; }
         100% { background-position: 600px 0; }
     }
-    @keyframes slideTimer {
-        from { width: 0%; }
-        to { width: 100%; }
-    }
 
     .skeleton-hero {
         border-radius: 18px;
@@ -116,19 +112,22 @@ CINEMATIC_CSS = """
         color: #cbd5e1;
     }
 
-    .hero-stage {
-        position: relative;
-        border-radius: 18px;
-        padding: 1.8rem 2rem 2.1rem 2rem;
-        background: linear-gradient(135deg, rgba(255,255,255,0.04) 0%, rgba(255,255,255,0.01) 100%);
-        border: 1px dashed rgba(255, 255, 255, 0.2);
-        overflow: hidden;
+    .hero-content {
+        padding: 0.75rem 0.5rem;
         animation: fadeInUp 0.45s ease-out both;
-        margin-bottom: 0.9rem;
     }
-    .hero-stage-live {
-        border-style: solid;
-        border-color: rgba(255, 255, 255, 0.14);
+    /* Borderless left/right icon buttons inside the hero box */
+    button[kind="tertiary"] {
+        border: none !important;
+        background: transparent !important;
+        box-shadow: none !important;
+        color: #94a3b8 !important;
+        font-size: 2rem !important;
+        padding: 0.25rem !important;
+    }
+    button[kind="tertiary"]:hover {
+        color: #ffffff !important;
+        background: transparent !important;
     }
     .timeline-marker {
         display: flex;
@@ -181,19 +180,6 @@ CINEMATIC_CSS = """
         line-height: 1.55;
         margin-top: 0.8rem;
         max-width: 600px;
-    }
-    .timer-track {
-        position: absolute;
-        left: 0;
-        bottom: 0;
-        width: 100%;
-        height: 3px;
-        background: rgba(255, 255, 255, 0.06);
-    }
-    .timer-fill {
-        height: 100%;
-        background: #f5c518;
-        animation: slideTimer 3s linear forwards;
     }
 
     .poster-wrap {
@@ -328,8 +314,8 @@ def _render_loading_animation() -> None:
     placeholder.empty()
 
 
-def _render_hero(movie: dict[str, Any], index: int, is_live: bool, auto_play: bool) -> None:
-    """Render the featured movie hero banner with a 3-second progress bar."""
+def _render_hero_content(movie: dict[str, Any], index: int) -> None:
+    """Render the featured movie details inside the hero box."""
     title = html.escape(str(movie.get("title", "Movie")))
     genres = html.escape(str(movie.get("genres", "Genre 1  Genre 2")).strip())
     overview = html.escape(str(movie.get("overview", "")).strip())
@@ -340,12 +326,10 @@ def _render_hero(movie: dict[str, Any], index: int, is_live: bool, auto_play: bo
         if score is not None
         else '<span class="spec-badge">Score: --.-%</span>'
     )
-    stage_class = "hero-stage hero-stage-live" if is_live else "hero-stage"
-    timer_bar = '<div class="timer-track"><div class="timer-fill"></div></div>' if auto_play else ""
 
     st.markdown(
         f"""
-        <div class="{stage_class}">
+        <div class="hero-content">
             <div class="timeline-marker">
                 <span class="timeline-dot"></span>
                 <span>Top 5 Showcase • Auto-advances every {AUTO_SLIDE_SECONDS}s</span>
@@ -362,7 +346,6 @@ def _render_hero(movie: dict[str, Any], index: int, is_live: bool, auto_play: bo
                 </div>
             </div>
             <p class="hero-overview">{overview}</p>
-            {timer_bar}
         </div>
         """,
         unsafe_allow_html=True,
@@ -472,19 +455,35 @@ def _render_showcase_carousel(
     active_idx = st.session_state.hero_idx % count
     featured_movie = showcase_movies[active_idx]
 
-    _render_hero(featured_movie, active_idx, is_live=is_live, auto_play=auto_play)
-
-    prev_col, next_col, _ = st.columns([0.8, 0.8, 7.4])
-    with prev_col:
-        if st.button("◀", key="hero_prev", use_container_width=True, help="Previous movie"):
-            st.session_state.hero_idx = (active_idx - 1) % count
-            st.session_state.skip_next_auto = True
-            st.rerun()
-    with next_col:
-        if st.button("▶", key="hero_next", use_container_width=True, help="Next movie"):
-            st.session_state.hero_idx = (active_idx + 1) % count
-            st.session_state.skip_next_auto = True
-            st.rerun()
+    with st.container(border=True):
+        left_col, body_col, right_col = st.columns(
+            [0.6, 10.8, 0.6],
+            vertical_alignment="center",
+        )
+        with left_col:
+            if st.button(
+                "‹",
+                key="hero_prev",
+                type="tertiary",
+                use_container_width=True,
+                help="Previous movie",
+            ):
+                st.session_state.hero_idx = (active_idx - 1) % count
+                st.session_state.skip_next_auto = True
+                st.rerun()
+        with body_col:
+            _render_hero_content(featured_movie, active_idx)
+        with right_col:
+            if st.button(
+                "›",
+                key="hero_next",
+                type="tertiary",
+                use_container_width=True,
+                help="Next movie",
+            ):
+                st.session_state.hero_idx = (active_idx + 1) % count
+                st.session_state.skip_next_auto = True
+                st.rerun()
 
     st.markdown("#### Top 5 Movies")
     _render_top5_strip(showcase_movies, active_idx)
