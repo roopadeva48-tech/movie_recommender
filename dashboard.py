@@ -88,31 +88,6 @@ CINEMATIC_CSS = """
         margin-bottom: 1rem;
     }
 
-    .top-nav {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding: 0.4rem 0 1.1rem 0;
-        border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-        margin-bottom: 1.3rem;
-    }
-    .brand-logo {
-        font-size: 1.4rem;
-        font-weight: 800;
-        letter-spacing: -0.02em;
-        color: #ffffff;
-    }
-    .brand-logo span { color: #f5c518; }
-    .status-pill {
-        padding: 0.25rem 0.75rem;
-        border-radius: 999px;
-        font-size: 0.76rem;
-        font-weight: 600;
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        background: rgba(255, 255, 255, 0.05);
-        color: #cbd5e1;
-    }
-
     .hero-content {
         padding: 0.75rem 0.5rem;
         animation: fadeInUp 0.45s ease-out both;
@@ -497,19 +472,6 @@ def main() -> None:
 
     api_online = api_error is None
     auto_play = _render_sidebar(api_online=api_online, title_count=len(titles))
-
-    status_label = (
-        f"Live API • {len(titles):,} Titles" if api_online else "Wireframe Mode"
-    )
-    st.markdown(
-        f"""
-        <div class="top-nav">
-            <div class="brand-logo">Cine<span>Match</span></div>
-            <div class="status-pill">{status_label}</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
 
     if st.session_state.recommended_movies is not None:
         showcase_movies = st.session_state.recommended_movies
