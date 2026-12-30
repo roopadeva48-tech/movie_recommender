@@ -11,10 +11,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
+import pandas as pd
 import requests
 import streamlit as st
 
 API_BASE_URL = "http://127.0.0.1:8000"
+CLEAN_DATA_PATH = Path("data/clean_movies.csv")
 REQUEST_TIMEOUT_SECONDS = 10
 AUTO_SLIDE_SECONDS = 3
 GRID_COLUMNS = 4
@@ -324,6 +326,78 @@ def fetch_titles() -> list[str]:
     return titles
 
 
+@st.cache_resource(show_spinner=False)
+def _load_local_recommender() -> tuple[pd.DataFrame, Any] | None:
+    """Load data/clean_movies.csv and fit a lightweight TF-IDF matrix when API is offline."""
+    if not CLEAN_DATA_PATH.exists():
+        return None
+    df = pd.read_csv(CLEAN_DATA_PATH).fillna("")
+    if df.empty or "title" not in df.columns:
+        return None
+    genres = df["genres"].astype(str) if "genres" in df.columns else ""
+    overview = df["overview"].astype(str) if "overview" in df.columns else ""
+    text = (genres + " ") * 2 + overview
+    try:
+        from sklearn.feature_extraction.text import TfidfVectorizer
+
+        vectorizer = TfidfVectorizer(
+            stop_words="english",
+            max_features=5000,
+            ngram_range=(1, 2),
+        )
+        matrix = vectorizer.fit_transform(text)
+        return df, matrix
+    except ImportError:
+        return df, text.tolist()
+
+
+def _local_recommend(title: str, top_n: int = 5) -> dict[str, Any]:
+    """Compute top_n recommendations directly from the local dataset."""
+    loaded = _load_local_recommender()
+    if loaded is None:
+        raise RuntimeError("Local dataset data/clean_movies.csv is unavailable.")
+    df, model_data = loaded
+    lookup = df["title"].astype(str).str.strip().str.casefold()
+    matches = df.index[lookup == title.strip().casefold()].tolist()
+    if not matches:
+        raise RuntimeError(f"Movie '{title}' not found.")
+    idx = matches[0]
+
+    if isinstance(model_data, list):
+        # Pure-Python token overlap fallback if scikit-learn is not installed locally
+        query_tokens = set(model_data[idx].lower().split())
+        scores_list: list[tuple[int, float]] = []
+        for i, doc in enumerate(model_data):
+            if i == idx:
+                continue
+            doc_tokens = set(doc.lower().split())
+            union = len(query_tokens | doc_tokens) or 1
+            scores_list.append((i, len(query_tokens & doc_tokens) / union))
+        scores_list.sort(key=lambda x: x[1], reverse=True)
+    else:
+        from sklearn.metrics.pairwise import cosine_similarity
+
+        row_sims = cosine_similarity(model_data[idx : idx + 1], model_data).ravel()
+        scores_list = [
+            (i, float(s))
+            for i, s in sorted(enumerate(row_sims), key=lambda x: x[1], reverse=True)
+            if i != idx
+        ]
+
+    recs: list[dict[str, Any]] = []
+    for rec_idx, score in scores_list[:top_n]:
+        row = df.iloc[rec_idx]
+        recs.append(
+            {
+                "title": str(row.get("title", "")),
+                "genres": str(row.get("genres", "")),
+                "overview": str(row.get("overview", "")),
+                "match_score": round(float(score) * 100.0, 1),
+            }
+        )
+    return {"movie": str(df.iloc[idx]["title"]), "recommendations": recs}
+
+
 def fetch_recommendations(title: str, top_n: int = 5) -> dict[str, Any]:
     """Fetch top_n recommendations from GET /recommend."""
     response = requests.get(
@@ -621,22 +695,25 @@ def main() -> None:
         st.session_state.recommended_for = None
 
     titles: list[str] = []
-    api_error: str | None = None
+    use_local_fallback = False
     try:
         titles = fetch_titles()
-    except requests.RequestException as exc:
-        api_error = (
-            f"Could not reach the backend API at `{API_BASE_URL}`. "
-            f"Start it with `uvicorn api:app --reload`.\n\nDetails: {exc}"
-        )
-    except RuntimeError as exc:
-        api_error = str(exc)
+    except (requests.RequestException, RuntimeError):
+        use_local_fallback = True
 
-    if api_error:
-        st.error(api_error)
-        return
+    if use_local_fallback:
+        loaded = _load_local_recommender()
+        if loaded is None:
+            st.error(
+                f"Could not reach the backend API at `{API_BASE_URL}` and "
+                "`data/clean_movies.csv` was not found."
+            )
+            return
+        df_local, _ = loaded
+        titles = sorted(df_local["title"].astype(str).str.strip().unique().tolist())
+
     if not titles:
-        st.error("The backend API returned an empty movie list.")
+        st.error("The movie list is empty.")
         return
 
     def _clean_recs(matched_movie: str, raw_recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -658,7 +735,11 @@ def main() -> None:
         except ValueError:
             qp_count = 5
         try:
-            res = fetch_recommendations(qp_query, top_n=qp_count)
+            res = (
+                _local_recommend(qp_query, top_n=qp_count)
+                if use_local_fallback
+                else fetch_recommendations(qp_query, top_n=qp_count)
+            )
             matched = str(res.get("movie", qp_query))
             st.session_state.recommended_movies = _clean_recs(
                 matched, res.get("recommendations", [])
@@ -733,7 +814,11 @@ def main() -> None:
         else:
             try:
                 with st.spinner(f"Finding top {top_n} matches for '{cleaned_movie}'..."):
-                    result = fetch_recommendations(cleaned_movie, top_n=top_n)
+                    result = (
+                        _local_recommend(cleaned_movie, top_n=top_n)
+                        if use_local_fallback
+                        else fetch_recommendations(cleaned_movie, top_n=top_n)
+                    )
             except requests.RequestException as exc:
                 st.error(f"Connection error while fetching recommendations: {exc}")
                 return
