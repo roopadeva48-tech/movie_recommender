@@ -1,37 +1,57 @@
-﻿# Smart Movie Recommender
+# Smart Movie Recommender
 
-A fast, end-to-end **content-based movie recommendation system** powered by **TF-IDF Vectorization + Cosine Similarity**, served through a **FastAPI** backend and an interactive **Streamlit** dashboard.
+A fast, end-to-end **content-based movie recommendation system** powered by **Hybrid Feature-Weighted TF-IDF + Cosine Similarity**, served via **FastAPI** and an interactive **Streamlit** dashboard with live poster fetching.
 
 ---
 
-
 ## Problem Statement
 
-With thousands of movies available, users often struggle to discover titles similar to a movie they already enjoy. Traditional collaborative-filtering recommenders depend on user accounts, ratings, and watch history—which are unavailable for new users (the cold-start problem) and add unnecessary complexity for a lightweight, instant-discovery tool. Meanwhile, continuous prediction models like Linear Regression are poorly suited for ranking textual similarity between movies.
+With thousands of movies available, picking what to watch next is time-consuming. Collaborative filtering depends on user accounts, ratings, and watch history—which aren't available for new users (the **cold-start problem**) and add unnecessary overhead for an instant-discovery app. Meanwhile, continuous regression models like Linear Regression aren't suited for ranking textual similarity between movies.
 
 ## Solution
 
-We built a lightweight, cold-start-friendly **content-based recommender** that works purely from movie metadata (`title`, `genres`, and `overview`) in the **TMDB 5000 Movie Dataset**:
+We built a lightweight, cold-start-friendly **content-based recommender** trained on real movie metadata (**4,445 Hotstar movies** enriched with **director/actor metadata from 328 Tamil movie records**):
 
-1. **Data Cleaning (`clean_data.py`):** Extracts the required columns, parses JSON/Python-literal genre lists into plain space-separated text, strips whitespace, removes empty and duplicate titles, and caps the dataset at 5,000 rows (`data/clean_movies.csv`).
-2. **Feature Engineering & Model Training (`train_model.py`):** Combines each movie's metadata with **2× weight on genres**:
-   ```python
-   df["text"] = (df["genres"] + " ") * 2 + df["overview"]
-   ```
-   Fits `TfidfVectorizer(stop_words="english", max_features=5000, ngram_range=(1, 2))` (5,000 combined unigrams and bigrams), computes the pairwise **Cosine Similarity** matrix, and saves `{"df": df, "sim": sim}` to `model.joblib`.
-3. **Backend API (`api.py`):** Loads `model.joblib` once at startup and exposes two FastAPI endpoints:
-   - `GET /titles` for unique, sorted movie titles (dropdown autocomplete).
-   - `GET /recommend` for case-insensitive, whitespace-trimmed lookup returning the top similar movies (excluding the queried movie itself) with `match_score` as a `0–100` percentage rounded to 1 decimal place.
-4. **Interactive Frontend (`dashboard.py`):** A Streamlit web app with a cached, searchable `st.selectbox` dropdown (preventing typos during live demos) and bordered recommendation cards displaying rank, title, genres, plot overview, and match percentage via `st.metric`, with graceful `st.error` handling if the API is unreachable.
-5. **Demo Fallback:** FastAPI's built-in Swagger UI (`http://127.0.0.1:8000/docs`) works independently as a backup demo interface.
+1. **Data Cleaning (`clean_data.py`):** Standardizes column names, filters Hotstar to movies only, normalizes text, removes empty and case-insensitive duplicate titles, and writes `data/clean_movies.csv` (`4,445` rows) and `data/clean_tamil_movies.csv` (`328` rows).
+2. **Feature Engineering & Model Training (`train_model.py`):**
+   - Enriches **66 overlapping Tamil titles** with normalized atomic `director` and `actor` tokens (e.g., `"Sundar C"` → `"sundarc"`).
+   - Cleans text (lowercasing + punctuation removal) and prepends `title` so sequels rank together.
+   - Separates text similarity from exact genre similarity so 1-word genres (like `Drama`, 34% of the dataset) don't drown out short ~25-word plots:
+     ```text
+     final_score = 0.70 × text_similarity + 0.30 × genre_similarity
+     ```
+   - Fits `TfidfVectorizer(stop_words="english", ngram_range=(1, 2), sublinear_tf=True, min_df=2, max_df=0.8)` (`10,074` text features) and saves `{"df": df, "sim": sim}` to `model.joblib` (~151.5 MB, gitignored).
+3. **Backend API (`api.py`):** Loads `model.joblib` once at startup and serves:
+   - `GET /titles` — sorted list of all `4,445` unique movie titles.
+   - `GET /recommend?title=...&top_n=5` — case-insensitive, whitespace-trimmed lookup that explicitly excludes the queried movie itself (even on `100%` similarity ties) and returns `match_score` as a `0–100` percentage rounded to 1 decimal place.
+4. **Interactive Frontend (`dashboard.py`):** Streamlit app with a clean search-first landing view (no movie cards shown before asking for a recommendation), searchable `st.selectbox`, auto-advancing hero carousel, clickable movie detail view, and standalone local fallback for Streamlit Cloud if the FastAPI backend isn't running.
+5. **Lazy Poster Fetching (`poster_fetcher.py`):** Fetches movie posters **in parallel right after clicking Recommend** using IMDb's public suggestion endpoint (zero API key needed) with a Stremio Cinemeta fallback (verified via `HEAD` requests to avoid broken `404` links), optional `TMDB_API_KEY` / `OMDB_API_KEY` support, and persistent caching in `data/poster_cache.json`.
+6. **Demo Fallback:** FastAPI's Swagger UI (`http://127.0.0.1:8000/docs`) works independently as a backup demo interface.
 
 ---
 
 ## Demo & Video Explanation
 
-> **Coming soon:** A short walkthrough video explaining the problem, architecture, and live demo will be attached here.
+Watch the walkthrough explaining the problem, architecture, evaluation results, and live demo:
 
-- **Video link:** `[Watch Demo Video](ADD_VIDEO_URL_HERE)` 
+[![Watch the Smart Movie Recommender Demo](https://img.youtube.com/vi/CVM5uLkbwL0/maxresdefault.jpg)](https://youtu.be/CVM5uLkbwL0)
+
+**[Watch on YouTube](https://youtu.be/CVM5uLkbwL0)**
+
+---
+
+## Model Evaluation (`evaluate_model.py`)
+
+Evaluated across **500 sampled movies (Top-5)** — unsupervised content-based recommenders don't have ground-truth click logs, so we report standard ranking proxy metrics:
+
+| Metric | Baseline Model | Upgraded Model | Change |
+|---|---:|---:|---:|
+| **Genre Precision@5** | `78.2%` | **`99.3%`** | `+21.1 pts` |
+| **Avg Match Score** | `28.9%` | **`40.1%`** | `+11.2 pts` |
+| **Catalog Coverage** | `38.9%` (`1,731 / 4,445`) | **`41.0%` (`1,822 / 4,445`)** | `+91 movies` |
+| **Text Vocabulary** | `5,000` | **`10,074`** | `+5,074 terms` |
+
+> **Honest note:** Because `genre_similarity` carries `0.30` weight, `Genre Precision@5` naturally rises near 100%—it confirms on-genre consistency while the `0.70` text similarity drives ranking within each genre (for example, `Maari 2` now ranks **`Maari`** #1 at `57.1%` instead of #2 at `24.7%`).
 
 ---
 
@@ -39,91 +59,110 @@ We built a lightweight, cold-start-friendly **content-based recommender** that w
 
 ```text
 movie-recommender/
+├── assets/
+│   └── stickers/            # Side cinema sticker PNGs used by dashboard.py
 ├── data/
-│   ├── movies.csv           # Raw dataset downloaded from Kaggle (TMDB 5000) — add locally
-│   └── clean_movies.csv     # Output from clean_data.py (~5,000 cleaned rows)
-├── clean_data.py            # Step 2: Parses JSON genres, cleans nulls/duplicates
-├── train_model.py           # Step 3: Fits TF-IDF + Cosine Similarity, saves model.joblib
-├── test_model.py            # Step 4: CLI sanity test script
-├── model.joblib             # Saved {"df": df, "sim": sim} (~200 MB; gitignored)
-├── api.py                   # Step 5: FastAPI backend (GET /titles, GET /recommend)
-├── dashboard.py             # Step 6: Streamlit frontend with searchable dropdown
-├── requirements.txt         # Python libraries to install
-├── .gitignore               # Prevents pushing model.joblib, caches, and venvs to GitHub
+│   ├── hotstar.csv          # Raw Hotstar dataset (6,874 rows)
+│   ├── Tamil_movies_dataset.csv  # Raw Tamil movies metadata (329 rows)
+│   ├── clean_movies.csv     # Cleaned movie subset (4,445 rows)
+│   ├── clean_tamil_movies.csv    # Cleaned Tamil director/actor metadata (328 rows)
+│   └── poster_cache.json    # Cached poster URLs (created automatically on first search)
+├── clean_data.py            # Cleans and standardizes raw CSV datasets
+├── train_model.py           # Hybrid TF-IDF + Cosine Similarity training -> model.joblib
+├── evaluate_model.py        # Computes Genre Precision@5, Avg Match Score, and Coverage
+├── test_model.py            # API & recommendation sanity test suite
+├── poster_fetcher.py        # Parallel lazy poster fetcher with JSON cache
+├── model.joblib             # Serialized {"df": df, "sim": sim} (~151.5 MB; gitignored)
+├── api.py                   # FastAPI backend (GET /titles, GET /recommend)
+├── dashboard.py             # Streamlit frontend (search, carousel, grid, details view)
+├── requirements.txt         # Python dependencies
+├── .gitignore               # Ignores model.joblib, caches, .venv/, .vscode/, pyrefly.toml
 ├── PRD.md                   # Product Requirements Document
-└── README.md                # Project overview, structure, and run instructions
+└── README.md                # Project overview, benchmarks, structure, and run guide
 ```
 
 ---
 
-## Tech Stack & Environment
+## Tech Stack
 
-- **Python:** 3.10–3.12 recommended (3.11 or 3.12 preferred; Python 3.14 is not recommended until all dependencies publish wheels)
+- **Language:** Python 3.10+ (tested on Python 3.14.3 on Windows/PowerShell)
 - **Data & ML:** `pandas`, `numpy`, `scikit-learn`, `joblib`
 - **Backend API:** `fastapi`, `uvicorn`
 - **Frontend UI:** `streamlit`, `requests`
-- **Dataset:** TMDB 5000 Movie Dataset (`data/movies.csv` with at least `title`, `genres`, and `overview`)
+- **Poster Lookup (optional env vars):** IMDb suggestion API + Cinemeta (no key required); optional `TMDB_API_KEY` or `OMDB_API_KEY`
 
 ---
 
 ## Setup & Run Instructions (PowerShell)
 
-1. **Add the dataset:** Place the TMDB 5000 CSV at `data/movies.csv`.
-2. **Install dependencies:**
+1. **Install dependencies:**
    ```powershell
    pip install -r requirements.txt
    ```
-3. **Run the data, training, and test pipeline:**
+   > **Note for `test_model.py`:** Newer Starlette versions (`1.11+`) require `httpx2` for `TestClient`:
+   > ```powershell
+   > pip install httpx2
+   > ```
+
+2. **Prepare data, train, evaluate, and test:**
    ```powershell
    python clean_data.py
    python train_model.py
+   python evaluate_model.py
    python test_model.py
    ```
-   > **Note:** `model.joblib` (~200 MB) is excluded via `.gitignore` and must be generated locally with `python train_model.py`.
-4. **Start the FastAPI backend (Terminal 1):**
+   > **Note:** `model.joblib` (~151.5 MB) is excluded via `.gitignore` and must be generated locally with `python train_model.py`.
+
+3. **Start the FastAPI backend (Terminal 1):**
    ```powershell
    uvicorn api:app --reload
    ```
-   > **Startup note:** Loading `model.joblib` into memory takes several seconds when the API starts—this is expected and not a crash.
+   > **Startup note:** Loading `model.joblib` takes several seconds on startup—this is expected. Remember to restart `uvicorn` after retraining `model.joblib`.
    - Swagger UI (demo fallback): `http://127.0.0.1:8000/docs`
-5. **Start the Streamlit frontend (Terminal 2):**
+
+4. **Start the Streamlit frontend (Terminal 2):**
    ```powershell
    streamlit run dashboard.py
    ```
+
+*(Optional)* Set a TMDB or OMDb key before launching Streamlit for even higher regional poster coverage:
+```powershell
+$env:TMDB_API_KEY = "your_tmdb_key"
+```
 
 ---
 
 ## API Reference
 
 ### `GET /titles`
-Returns a sorted list of all unique available movie titles.
+Returns a sorted list of all unique available movie titles (`4,445` movies).
 
 ```json
 {
-  "titles": ["Avatar", "Inception", "The Dark Knight"]
+  "titles": ["10 Ka Dum", "Butterfly", "Goal", "Maari 2", "..."]
 }
 ```
 
 ### `GET /recommend`
 **Query parameters:**
-- `title` *(str, required)* — Case-insensitive, whitespace-trimmed movie title lookup.
-- `top_n` *(int, optional, default `5`)* — Number of recommendations to return (**1 to 20** inclusive).
+- `title` *(str, required)* — Case-insensitive, whitespace-trimmed title lookup.
+- `top_n` *(int, optional, default `5`)* — Number of recommendations (**1 to 20** inclusive).
 
 **`200 OK`:**
 ```json
 {
-  "movie": "The Dark Knight",
+  "movie": "Maari 2",
   "recommendations": [
     {
-      "title": "The Dark Knight Rises",
-      "genres": "Action Crime Drama Thriller",
+      "title": "Maari",
+      "genres": "Action",
       "overview": "...",
-      "match_score": 48.2
+      "match_score": 57.1
     }
   ]
 }
 ```
-- `match_score` is returned as a **percentage (`0`–`100`) rounded to 1 decimal place**; the dashboard displays it directly with a `%` suffix.
+- `match_score` is returned as a **percentage (`0–100`) rounded to 1 decimal place**; the dashboard displays it directly with `%`.
 - **`404 Not Found`:** `{"detail": "Movie not found"}`
 - **`422 Unprocessable Entity`:** Returned when `top_n` is outside `1–20`.
 
@@ -131,10 +170,11 @@ Returns a sorted list of all unique available movie titles.
 
 ## Verification (`test_model.py`)
 
-`test_model.py` validates the following pass criteria (printing `PASS`/`FAIL` and exiting non-zero on failure):
-1. `recommend("The Dark Knight")` returns exactly 5 titles, none equal to the input movie.
-2. An unknown title (e.g., `"asdfgh"`) returns a not-found result without crashing.
-3. `top_n=0` and `top_n=21` are rejected by the API with HTTP `422`.
+`test_model.py` validates:
+1. `"Goal"` returns exactly 5 distinct recommendations excluding itself.
+2. Case-insensitive lookup (`"traffic"`) resolves cleanly to `"Traffic"`.
+3. Unknown title (`"asdfgh"`) returns HTTP `404` (`"Movie not found"`).
+4. Out-of-range `top_n` (`0` and `21`) returns HTTP `422`.
 
 ---
 
@@ -142,13 +182,12 @@ Returns a sorted list of all unique available movie titles.
 
 | Member | Ownership |
 |---|---|
-| **Member A** | `clean_data.py`, `train_model.py`, `test_model.py` |
+| **Member A** | `clean_data.py`, `train_model.py`, `evaluate_model.py`, `test_model.py` |
 | **Member B** | `api.py` |
-| **Member C** | `dashboard.py`, demo script & slides |
+| **Member C** | `dashboard.py`, `poster_fetcher.py`, demo script & slides |
 
 ## Out of Scope
 
 - Collaborative filtering, user accounts, or watch history
 - Neural network or LLM fine-tuning
-- Cloud deployment or CI/CD pipelines
-- External poster API fetching (optional post-integration stretch goal)
+- CI/CD pipelines or external databases

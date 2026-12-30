@@ -655,7 +655,7 @@ def _render_hero_box(
     showcase_movies: list[dict[str, Any]],
     section_label: str,
 ) -> None:
-    """Render the auto-advancing hero box with left/right borderless icons."""
+    """"""
     count = len(showcase_movies)
     if count == 0:
         return
