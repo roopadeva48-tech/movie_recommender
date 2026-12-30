@@ -1,14 +1,17 @@
 """Lazy movie poster URL fetcher with local JSON caching.
 
-Works out of the box using IMDb's public suggestion endpoint (no API key
-required) and automatically prefers TMDB or OMDb if `TMDB_API_KEY` or
-`OMDB_API_KEY` environment variables are configured.
+Works out of the box with no API key required by combining:
+1. Optional TMDB API (if `TMDB_API_KEY` env var is set)
+2. Optional OMDb API (if `OMDB_API_KEY` env var is set)
+3. IMDb's public suggestion endpoint (exact + fuzzy + same-year regional alias)
+4. Stremio Cinemeta catalog API as a fallback for missing IMDb artwork
 
 Poster URLs are cached in `data/poster_cache.json` so raw datasets and
 `model.joblib` remain untouched.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from difflib import SequenceMatcher
 import json
 import os
 from pathlib import Path
@@ -24,8 +27,10 @@ CACHE_PATH = Path("data/poster_cache.json")
 HOTSTAR_PATH = Path("data/hotstar.csv")
 REQUEST_TIMEOUT_SECONDS = 5
 MAX_WORKERS = 5
+FUZZY_TITLE_THRESHOLD = 0.85
 
 _HEADERS = {"User-Agent": "Mozilla/5.0"}
+_ALLOWED_IMDB_QIDS = {"movie", "tvmovie", "short", "tvspecial", "video", ""}
 _cache_lock = threading.Lock()
 _year_map_cache: dict[str, str] | None = None
 
@@ -41,6 +46,87 @@ def _clean_year(value: object) -> str:
     if text.endswith(".0") and text[:-2].isdigit():
         text = text[:-2]
     return text if text.isdigit() and len(text) == 4 else ""
+
+
+def _parse_year_int(value: object) -> int | None:
+    if isinstance(value, int):
+        return value
+    text = str(value or "").strip()
+    match = re.search(r"\b(19|20)\d{2}\b", text)
+    return int(match.group(0)) if match else None
+
+
+def _title_variants(title: str) -> list[str]:
+    """Generate clean search variants (raw, stripped parentheticals, before colon)."""
+    raw = title.strip()
+    variants = [raw]
+
+    no_parens = re.sub(r"\([^)]*\)", "", raw).strip()
+    if no_parens and no_parens.lower() != raw.lower():
+        variants.append(no_parens)
+
+    for base in list(variants):
+        if ":" in base:
+            prefix = base.split(":", 1)[0].strip()
+            if len(prefix) >= 3 and prefix.lower() not in {v.lower() for v in variants}:
+                variants.append(prefix)
+
+    return variants
+
+
+def _pick_best_candidate(
+    candidates: list[dict[str, Any]],
+    target_norm: str,
+    target_year: int | None,
+) -> str | None:
+    """Rank candidates conservatively to maximize recall without wrong remakes.
+
+    Priority:
+    1. Exact normalized title + year within ±1
+    2. Fuzzy normalized title (>= 0.85) + year within ±1
+    3. #1 movie candidate returned by search API with exact same release year
+       (catches official regional dubbed aliases like '10 Ka Dum' -> '10 Endrathukulla'
+       and 'Ammoru Thalli' -> 'Mookuthi Amman')
+    4. Exact normalized title (any year)
+    """
+    fuzzy_match: str | None = None
+    exact_title_any_year: str | None = None
+
+    for item in candidates:
+        url = str(item.get("url", "")).strip()
+        if not url:
+            continue
+        label_norm = _normalize_title(str(item.get("title", "")))
+        item_year = item.get("year")
+        year_close = (
+            target_year is not None
+            and isinstance(item_year, int)
+            and abs(item_year - target_year) <= 1
+        )
+
+        if label_norm == target_norm:
+            if year_close or target_year is None:
+                return url
+            if exact_title_any_year is None:
+                exact_title_any_year = url
+        elif year_close and fuzzy_match is None:
+            ratio = SequenceMatcher(None, label_norm, target_norm).ratio()
+            if ratio >= FUZZY_TITLE_THRESHOLD:
+                fuzzy_match = url
+
+    if fuzzy_match:
+        return fuzzy_match
+
+    # Exact-year alias fallback: only trust the top-ranked item from the search API
+    if target_year is not None and candidates:
+        first = candidates[0]
+        first_url = str(first.get("url", "")).strip()
+        first_year = first.get("year")
+        first_is_movie = bool(first.get("is_movie", True))
+        if first_url and first_is_movie and first_year == target_year:
+            return first_url
+
+    return exact_title_any_year
 
 
 def _load_year_map() -> dict[str, str]:
@@ -112,15 +198,19 @@ def _fetch_from_tmdb(title: str, year: str, api_key: str) -> tuple[str | None, b
             return None, False
         results = resp.json().get("results", [])
         target_norm = _normalize_title(title)
-        for item in results:
-            poster_path = item.get("poster_path")
-            item_norm = _normalize_title(str(item.get("title", "")))
-            if poster_path and item_norm == target_norm:
-                return f"https://image.tmdb.org/t/p/w500{poster_path}", True
-        if results and results[0].get("poster_path"):
-            return f"https://image.tmdb.org/t/p/w500{results[0]['poster_path']}", True
-        return None, True
-    except requests.RequestException:
+        target_year = _parse_year_int(year)
+        candidates = [
+            {
+                "title": str(item.get("title", "")),
+                "year": _parse_year_int(item.get("release_date", "")),
+                "url": f"https://image.tmdb.org/t/p/w500{item['poster_path']}",
+                "is_movie": True,
+            }
+            for item in results
+            if item.get("poster_path")
+        ]
+        return _pick_best_candidate(candidates, target_norm, target_year), True
+    except (requests.RequestException, ValueError):
         return None, False
 
 
@@ -141,26 +231,31 @@ def _fetch_from_omdb(title: str, year: str, api_key: str) -> tuple[str | None, b
         if poster and poster != "N/A":
             return poster, True
         return None, True
-    except requests.RequestException:
+    except (requests.RequestException, ValueError):
         return None, False
 
 
 def _fetch_from_imdb(title: str, year: str) -> tuple[str | None, bool]:
     """Query IMDb's public suggestion endpoint (no API key needed)."""
     target_norm = _normalize_title(title)
-    target_year = int(year) if year.isdigit() else None
-    queries = [f"{title} {year}".strip(), title.strip()] if year else [title.strip()]
+    target_year = _parse_year_int(year)
+    variants = _title_variants(title)
+
+    queries: list[str] = []
+    if year:
+        queries.append(f"{variants[0]} {year}")
+    queries.extend(variants)
+
     seen_queries: set[str] = set()
     any_success = False
 
     for raw_query in queries:
-        query_key = raw_query.lower()
+        query_key = raw_query.strip().lower()
         if not query_key or query_key in seen_queries:
             continue
         seen_queries.add(query_key)
 
-        encoded = quote(query_key)
-        url = f"https://v3.sg.media-imdb.com/suggestion/x/{encoded}.json"
+        url = f"https://v3.sg.media-imdb.com/suggestion/x/{quote(query_key)}.json"
         try:
             resp = requests.get(url, headers=_HEADERS, timeout=REQUEST_TIMEOUT_SECONDS)
             if resp.status_code != 200:
@@ -170,30 +265,71 @@ def _fetch_from_imdb(title: str, year: str) -> tuple[str | None, bool]:
         except (requests.RequestException, ValueError):
             continue
 
-        exact_title_match: str | None = None
+        candidates: list[dict[str, Any]] = []
         for item in items:
             qid = str(item.get("qid", "")).lower()
-            if qid not in ("movie", "tvmovie", "short", "tvspecial", "video", ""):
+            if qid not in _ALLOWED_IMDB_QIDS:
                 continue
-            img = item.get("i", {}).get("imageUrl") if isinstance(item.get("i"), dict) else None
+            img_obj = item.get("i")
+            img = img_obj.get("imageUrl") if isinstance(img_obj, dict) else None
             if not img:
                 continue
-            label_norm = _normalize_title(str(item.get("l", "")))
-            if label_norm != target_norm:
+            candidates.append(
+                {
+                    "title": str(item.get("l", "")),
+                    "year": _parse_year_int(item.get("y")),
+                    "url": _resize_imdb_image(str(img)),
+                    "is_movie": qid in ("movie", "tvmovie", "short"),
+                }
+            )
+
+        best = _pick_best_candidate(candidates, target_norm, target_year)
+        if best:
+            return best, True
+
+    return None, any_success
+
+
+def _is_valid_image_url(url: str) -> bool:
+    """Confirm a candidate poster URL actually resolves to an image (not 404)."""
+    try:
+        resp = requests.head(url, headers=_HEADERS, timeout=3, allow_redirects=True)
+        content_type = resp.headers.get("content-type", "").lower()
+        return resp.status_code == 200 and content_type.startswith("image/")
+    except requests.RequestException:
+        return False
+
+
+def _fetch_from_cinemeta(title: str, year: str) -> tuple[str | None, bool]:
+    """Query Stremio's public Cinemeta catalog endpoint (no API key needed)."""
+    target_norm = _normalize_title(title)
+    target_year = _parse_year_int(year)
+    any_success = False
+
+    for variant in _title_variants(title):
+        url = f"https://v3-cinemeta.strem.io/catalog/movie/top/search={quote(variant)}.json"
+        try:
+            resp = requests.get(url, headers=_HEADERS, timeout=REQUEST_TIMEOUT_SECONDS)
+            if resp.status_code != 200:
                 continue
+            any_success = True
+            metas = resp.json().get("metas", [])
+        except (requests.RequestException, ValueError):
+            continue
 
-            item_year = item.get("y")
-            if target_year is not None and isinstance(item_year, int):
-                if abs(item_year - target_year) <= 1:
-                    return _resize_imdb_image(str(img)), True
-            elif target_year is None:
-                return _resize_imdb_image(str(img)), True
-
-            if exact_title_match is None:
-                exact_title_match = _resize_imdb_image(str(img))
-
-        if exact_title_match:
-            return exact_title_match, True
+        candidates = [
+            {
+                "title": str(meta.get("name", "")),
+                "year": _parse_year_int(meta.get("releaseInfo")),
+                "url": str(meta.get("poster", "")).strip(),
+                "is_movie": True,
+            }
+            for meta in metas
+            if meta.get("poster")
+        ]
+        best = _pick_best_candidate(candidates, target_norm, target_year)
+        if best and _is_valid_image_url(best):
+            return best, True
 
     return None, any_success
 
@@ -226,6 +362,10 @@ def fetch_poster_url(title: str, year: str = "") -> str:
 
     if not poster_url:
         poster_url, ok = _fetch_from_imdb(cleaned_title, resolved_year)
+        definitive = definitive or ok
+
+    if not poster_url:
+        poster_url, ok = _fetch_from_cinemeta(cleaned_title, resolved_year)
         definitive = definitive or ok
 
     final_url = poster_url or ""
