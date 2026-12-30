@@ -18,7 +18,7 @@ df, sim = data["df"], data["sim"]
 client = TestClient(app)
 
 # Pass condition 1: Valid movie returns 5 distinct recommendations (none equal to input)
-test_title = "Butterfly"
+test_title = "Goal"
 res1 = client.get("/recommend", params={"title": test_title})
 recs = res1.json().get("recommendations", []) if res1.status_code == 200 else []
 titles = [r["title"] for r in recs]
