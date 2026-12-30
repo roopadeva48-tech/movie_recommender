@@ -1,4 +1,8 @@
+<<<<<<< HEAD
 # Smart Movie Recommender
+=======
+<img width="1457" height="877" alt="image" src="https://github.com/user-attachments/assets/a0253a5d-ed92-4aba-a120-fecd8775865c" />﻿# Smart Movie Recommender
+>>>>>>> f250319024d1b8ea02621454b641fc38d1b04028
 
 A fast, end-to-end **content-based movie recommendation system** powered by **Hybrid Feature-Weighted TF-IDF + Cosine Similarity**, served via **FastAPI** and an interactive **Streamlit** dashboard with live poster fetching.
 
@@ -34,6 +38,7 @@ We built a lightweight, cold-start-friendly **content-based recommender** traine
 
 Watch the walkthrough explaining the problem, architecture, evaluation results, and live demo:
 
+<<<<<<< HEAD
 [![Watch the Smart Movie Recommender Demo](https://img.youtube.com/vi/CVM5uLkbwL0/maxresdefault.jpg)](https://youtu.be/CVM5uLkbwL0)
 
 **[Watch on YouTube](https://youtu.be/CVM5uLkbwL0)**
@@ -52,6 +57,9 @@ Evaluated across **500 sampled movies (Top-5)** — unsupervised content-based r
 | **Text Vocabulary** | `5,000` | **`10,074`** | `+5,074 terms` |
 
 > **Honest note:** Because `genre_similarity` carries `0.30` weight, `Genre Precision@5` naturally rises near 100%—it confirms on-genre consistency while the `0.70` text similarity drives ranking within each genre (for example, `Maari 2` now ranks **`Maari`** #1 at `57.1%` instead of #2 at `24.7%`).
+=======
+- **Video link:** https://youtu.be/CVM5uLkbwL0 
+>>>>>>> f250319024d1b8ea02621454b641fc38d1b04028
 
 ---
 
