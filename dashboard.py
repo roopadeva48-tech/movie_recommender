@@ -15,6 +15,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
+from poster_fetcher import attach_posters
+
 API_BASE_URL = "http://127.0.0.1:8000"
 CLEAN_DATA_PATH = Path("data/clean_movies.csv")
 REQUEST_TIMEOUT_SECONDS = 10
@@ -133,6 +135,7 @@ APP_CSS = """
         width: 100%;
         height: 100%;
         object-fit: cover;
+        object-position: top center;
         display: block;
     }
     button[kind="tertiary"] {
@@ -244,6 +247,7 @@ APP_CSS = """
         width: 100%;
         height: 100%;
         object-fit: cover;
+        object-position: top center;
         display: block;
     }
     .detail-photo-box {
@@ -773,8 +777,8 @@ def main() -> None:
                 else fetch_recommendations(qp_query, top_n=qp_count)
             )
             matched = str(res.get("movie", qp_query))
-            st.session_state.recommended_movies = _clean_recs(
-                matched, res.get("recommendations", [])
+            st.session_state.recommended_movies = attach_posters(
+                _clean_recs(matched, res.get("recommendations", []))
             )
             st.session_state.recommended_for = matched
         except (requests.RequestException, RuntimeError) as exc:
@@ -870,6 +874,8 @@ def main() -> None:
             if not recommendations:
                 st.info(f"No recommendations found for **{matched_movie}**.")
             else:
+                with st.spinner("Fetching movie posters..."):
+                    recommendations = attach_posters(recommendations)
                 st.session_state.recommended_movies = recommendations
                 st.session_state.recommended_for = matched_movie
                 st.session_state.hero_idx = 0
