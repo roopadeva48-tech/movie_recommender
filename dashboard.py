@@ -406,22 +406,29 @@ def _render_movie_grid(movies: list[dict[str, Any]], active_idx: int) -> None:
                     st.rerun()
 
 
-def _render_sidebar(api_online: bool, title_count: int) -> str:
-    """Render left navigation bar and return selected page name."""
+def _render_sidebar() -> str:
+    """Render left navigation page buttons and return the active page."""
+    current = st.session_state.current_page
     with st.sidebar:
-        st.header("Navigation")
-        page = st.radio(
-            "Go to",
-            options=["Dashboard", "Settings"],
-            label_visibility="collapsed",
-        )
-        st.divider()
-        if api_online:
-            st.success(f"API Connected ({title_count:,} movies)")
-        else:
-            st.info("Wireframe Mode (API Offline)")
+        if st.button(
+            "Dashboard",
+            key="nav_dashboard",
+            type="primary" if current == "Dashboard" else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state.current_page = "Dashboard"
+            st.rerun()
 
-    return page
+        if st.button(
+            "Settings",
+            key="nav_settings",
+            type="primary" if current == "Settings" else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state.current_page = "Settings"
+            st.rerun()
+
+    return st.session_state.current_page
 
 
 def _render_settings_page(api_online: bool, title_count: int) -> None:
@@ -531,6 +538,8 @@ def main() -> None:
         initial_sidebar_state="expanded",
     )
 
+    if "current_page" not in st.session_state:
+        st.session_state.current_page = "Dashboard"
     if "theme_name" not in st.session_state:
         st.session_state.theme_name = "Dark Cinema"
     if "auto_play" not in st.session_state:
@@ -556,7 +565,7 @@ def main() -> None:
         api_error = str(exc)
 
     api_online = api_error is None
-    page = _render_sidebar(api_online=api_online, title_count=len(titles))
+    page = _render_sidebar()
 
     if page == "Settings":
         _render_settings_page(api_online=api_online, title_count=len(titles))
