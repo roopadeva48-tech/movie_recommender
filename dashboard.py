@@ -20,15 +20,23 @@ AUTO_SLIDE_SECONDS = 3
 GRID_COLUMNS = 4
 STICKER_DIR = Path("assets/stickers")
 
-STICKER_PLACEMENTS: list[dict[str, str]] = [
-    {"file": "sticker_1.png", "side": "left", "top": "70px", "edge": "18px", "width": "115px", "rot": "-8deg"},
-    {"file": "sticker_3.png", "side": "left", "top": "295px", "edge": "14px", "width": "120px", "rot": "7deg"},
-    {"file": "sticker_4.png", "side": "left", "top": "520px", "edge": "22px", "width": "110px", "rot": "-6deg"},
-    {"file": "sticker_8.png", "side": "left", "top": "720px", "edge": "16px", "width": "125px", "rot": "5deg"},
-    {"file": "sticker_5.png", "side": "right", "top": "65px", "edge": "18px", "width": "120px", "rot": "8deg"},
-    {"file": "sticker_9.png", "side": "right", "top": "300px", "edge": "20px", "width": "105px", "rot": "-6deg"},
-    {"file": "sticker_6.png", "side": "right", "top": "535px", "edge": "18px", "width": "105px", "rot": "9deg"},
-    {"file": "sticker_10.png", "side": "right", "top": "725px", "edge": "16px", "width": "125px", "rot": "-5deg"},
+STICKER_SETS: list[list[dict[str, str]]] = [
+    [
+        {"file": "sticker_1.png", "side": "left", "top": "70px", "edge": "18px", "width": "115px", "rot": "-8deg"},
+        {"file": "sticker_3.png", "side": "left", "top": "295px", "edge": "14px", "width": "120px", "rot": "7deg"},
+        {"file": "sticker_4.png", "side": "left", "top": "520px", "edge": "22px", "width": "110px", "rot": "-6deg"},
+        {"file": "sticker_5.png", "side": "right", "top": "65px", "edge": "18px", "width": "120px", "rot": "8deg"},
+        {"file": "sticker_9.png", "side": "right", "top": "300px", "edge": "20px", "width": "105px", "rot": "-6deg"},
+        {"file": "sticker_6.png", "side": "right", "top": "535px", "edge": "18px", "width": "105px", "rot": "9deg"},
+    ],
+    [
+        {"file": "set2/retro_1.png", "side": "left", "top": "70px", "edge": "18px", "width": "120px", "rot": "-7deg"},
+        {"file": "set2/retro_3.png", "side": "left", "top": "300px", "edge": "16px", "width": "120px", "rot": "6deg"},
+        {"file": "set2/retro_7.png", "side": "left", "top": "520px", "edge": "20px", "width": "125px", "rot": "-5deg"},
+        {"file": "set2/retro_2.png", "side": "right", "top": "65px", "edge": "18px", "width": "115px", "rot": "8deg"},
+        {"file": "set2/retro_5.png", "side": "right", "top": "300px", "edge": "18px", "width": "120px", "rot": "-6deg"},
+        {"file": "set2/retro_6.png", "side": "right", "top": "530px", "edge": "16px", "width": "130px", "rot": "5deg"},
+    ],
 ]
 
 
@@ -359,6 +367,12 @@ def _render_loading_animation() -> None:
     placeholder.empty()
 
 
+@st.cache_resource
+def _get_reload_counter() -> dict[str, int]:
+    """Track page-reload count across sessions to alternate sticker sets."""
+    return {"count": 0}
+
+
 @st.cache_data(show_spinner=False)
 def _load_sticker_data_uri(filename: str) -> str:
     """Load a sticker PNG from assets/stickers as a base64 data URI."""
@@ -369,10 +383,11 @@ def _load_sticker_data_uri(filename: str) -> str:
     return f"data:image/png;base64,{encoded}"
 
 
-def _render_side_stickers() -> None:
-    """Render extracted cinema stickers in the empty left and right page margins."""
+def _render_side_stickers(set_idx: int) -> None:
+    """Render the active set of cinema stickers in the left and right page margins."""
+    placements = STICKER_SETS[set_idx % len(STICKER_SETS)]
     tags: list[str] = []
-    for item in STICKER_PLACEMENTS:
+    for item in placements:
         uri = _load_sticker_data_uri(item["file"])
         if not uri:
             continue
@@ -608,8 +623,13 @@ def main() -> None:
         layout="wide",
         initial_sidebar_state="collapsed",
     )
+    if "sticker_set_idx" not in st.session_state:
+        counter = _get_reload_counter()
+        st.session_state.sticker_set_idx = counter["count"] % len(STICKER_SETS)
+        counter["count"] += 1
+
     st.markdown(APP_CSS, unsafe_allow_html=True)
-    _render_side_stickers()
+    _render_side_stickers(st.session_state.sticker_set_idx)
 
     if "hero_idx" not in st.session_state:
         st.session_state.hero_idx = 0
