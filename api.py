@@ -14,11 +14,15 @@ def recommend(
     title: str,
     top_n: int = Query(5, ge=1, le=20, description="Number of recommendations (1 to 20)"),
 ):
-    matches = df.index[df["title"].str.lower() == title.strip().lower()]
+    matches = df.index[df["title"].str.strip().str.lower() == title.strip().lower()]
     if len(matches) == 0:
         raise HTTPException(status_code=404, detail="Movie not found")
     idx = matches[0]
-    scores = sorted(enumerate(sim[idx]), key=lambda x: x[1], reverse=True)[1 : top_n + 1]
+    scores = [
+        item
+        for item in sorted(enumerate(sim[idx]), key=lambda x: x[1], reverse=True)
+        if item[0] != idx
+    ][:top_n]
     recs = [
         {
             "title": df.iloc[i]["title"],
