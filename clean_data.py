@@ -1,10 +1,7 @@
-"""Data cleaning pipeline for the Smart Movie Recommender (Member A).
-
-Reads raw TMDB 5000 data from `data/movies.csv`, parses JSON genres, removes
-missing/duplicate titles, caps at 5,000 rows, and writes `data/clean_movies.csv`.
-"""
-
+import ast
+import json
 from pathlib import Path
+import pandas as pd
 
 RAW_DATA_PATH = Path("data/movies.csv")
 CLEAN_DATA_PATH = Path("data/clean_movies.csv")
@@ -13,23 +10,37 @@ MAX_ROWS = 5000
 
 
 def parse_genres(raw_genres: str) -> str:
-    """Parse a JSON-formatted genres string into space-separated names.
+    """Parse JSON or Python-literal genre list into space-separated names."""
+    if not isinstance(raw_genres, str) or not raw_genres.strip():
+        return ""
 
-    Falls back to raw text if parsing fails.
-    """
-    # TODO: Parse JSON list of dicts (e.g. '[{"id": 28, "name": "Action"}]')
-    raise NotImplementedError("Implement parse_genres()")
+    for parser in (json.loads, ast.literal_eval):
+        try:
+            items = parser(raw_genres)
+            if isinstance(items, list):
+                names = [g["name"] for g in items if isinstance(g, dict) and "name" in g]
+                return " ".join(names)
+        except (ValueError, SyntaxError, TypeError, KeyError):
+            continue
+
+    return raw_genres
 
 
 def clean_dataset() -> None:
-    """Load, clean, deduplicate, cap at MAX_ROWS, and save the dataset."""
-    # TODO:
-    # 1. Read RAW_DATA_PATH with pandas
-    # 2. Retain REQUIRED_COLUMNS and fill NaN values with ""
-    # 3. Apply parse_genres() to the "genres" column
-    # 4. Drop empty titles and duplicate titles
-    # 5. Cap at MAX_ROWS, reset index, and save to CLEAN_DATA_PATH
-    raise NotImplementedError("Implement clean_dataset()")
+    df = pd.read_csv(RAW_DATA_PATH)
+    df = df[REQUIRED_COLUMNS].fillna("")
+
+    df["title"] = df["title"].astype(str).str.strip()
+    df["genres"] = df["genres"].astype(str).apply(parse_genres)
+    df["overview"] = df["overview"].astype(str)
+
+    df = df[df["title"] != ""]
+    df = df.drop_duplicates(subset="title")
+    df = df.head(MAX_ROWS).reset_index(drop=True)
+
+    CLEAN_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(CLEAN_DATA_PATH, index=False)
+    print("Rows after cleaning:", len(df))
 
 
 if __name__ == "__main__":
