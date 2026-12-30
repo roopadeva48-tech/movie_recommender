@@ -16,6 +16,36 @@ REQUEST_TIMEOUT_SECONDS = 10
 AUTO_SLIDE_SECONDS = 3
 GRID_COLUMNS = 4
 
+THEMES: dict[str, dict[str, str]] = {
+    "Dark Cinema": {
+        "app_bg": "radial-gradient(circle at 65% 20%, #15171e 0%, #0b0c10 60%, #070709 100%)",
+        "sidebar_bg": "#0d0e13",
+        "text": "#f8fafc",
+        "muted": "#94a3b8",
+        "card_bg": "rgba(255, 255, 255, 0.025)",
+        "card_border": "rgba(255, 255, 255, 0.2)",
+        "accent": "#f5c518",
+    },
+    "Midnight": {
+        "app_bg": "radial-gradient(circle at 60% 15%, #111c33 0%, #090d16 65%, #05070c 100%)",
+        "sidebar_bg": "#080c14",
+        "text": "#f1f5f9",
+        "muted": "#94a3b8",
+        "card_bg": "rgba(56, 189, 248, 0.04)",
+        "card_border": "rgba(56, 189, 248, 0.22)",
+        "accent": "#38bdf8",
+    },
+    "Light": {
+        "app_bg": "#f8fafc",
+        "sidebar_bg": "#f1f5f9",
+        "text": "#0f172a",
+        "muted": "#475569",
+        "card_bg": "#ffffff",
+        "card_border": "rgba(15, 23, 42, 0.18)",
+        "accent": "#d97706",
+    },
+}
+
 
 def _build_wireframe_movies(count: int = 5, prefix: str = "Movie") -> list[dict[str, Any]]:
     """Build neutral wireframe placeholder items (Movie 1..Movie N)."""
@@ -31,181 +61,195 @@ def _build_wireframe_movies(count: int = 5, prefix: str = "Movie") -> list[dict[
     ]
 
 
-CINEMATIC_CSS = """
+def _get_theme_css(theme_name: str) -> str:
+    """Build CSS for the active theme and hide the top fixed Streamlit bar."""
+    t = THEMES.get(theme_name, THEMES["Dark Cinema"])
+    return f"""
 <style>
-    .stApp {
-        background: radial-gradient(circle at 65% 20%, #15171e 0%, #0b0c10 60%, #070709 100%);
-        color: #f8fafc;
-    }
-    .block-container {
-        padding-top: 1.4rem;
+    /* Remove fixed top header bar, Deploy button, and menu */
+    header[data-testid="stHeader"] {{
+        background: transparent !important;
+        height: 0 !important;
+        min-height: 0 !important;
+    }}
+    [data-testid="stToolbar"],
+    [data-testid="stDecoration"],
+    #MainMenu {{
+        display: none !important;
+    }}
+
+    .stApp {{
+        background: {t["app_bg"]};
+        color: {t["text"]};
+    }}
+    .block-container {{
+        padding-top: 1.5rem;
         padding-bottom: 3rem;
         max-width: 1200px;
-    }
-    [data-testid="stSidebar"] {
-        background-color: #0d0e13;
-        border-right: 1px solid rgba(255, 255, 255, 0.08);
-    }
+    }}
+    [data-testid="stSidebar"] {{
+        background-color: {t["sidebar_bg"]};
+        border-right: 1px solid {t["card_border"]};
+    }}
 
-    @keyframes fadeInUp {
-        from { opacity: 0; transform: translateY(14px); }
-        to { opacity: 1; transform: translateY(0); }
-    }
-    @keyframes shimmerSweep {
-        0% { background-position: -600px 0; }
-        100% { background-position: 600px 0; }
-    }
+    @keyframes fadeInUp {{
+        from {{ opacity: 0; transform: translateY(14px); }}
+        to {{ opacity: 1; transform: translateY(0); }}
+    }}
+    @keyframes shimmerSweep {{
+        0% {{ background-position: -600px 0; }}
+        100% {{ background-position: 600px 0; }}
+    }}
 
-    .skeleton-hero {
+    .skeleton-hero {{
         border-radius: 18px;
         padding: 2rem;
         background: linear-gradient(90deg, #121318 25%, #1d1f27 50%, #121318 75%);
         background-size: 1200px 100%;
         animation: shimmerSweep 1.2s infinite linear;
-        border: 1px dashed rgba(255, 255, 255, 0.16);
+        border: 1px dashed {t["card_border"]};
         min-height: 240px;
         margin-bottom: 1.2rem;
-    }
-    .skeleton-card {
+    }}
+    .skeleton-card {{
         border-radius: 12px;
         height: 190px;
         background: linear-gradient(90deg, #121318 25%, #1d1f27 50%, #121318 75%);
         background-size: 1200px 100%;
         animation: shimmerSweep 1.2s infinite linear;
-        border: 1px dashed rgba(255, 255, 255, 0.14);
-    }
-    .loader-pill {
+        border: 1px dashed {t["card_border"]};
+    }}
+    .loader-pill {{
         display: inline-flex;
         align-items: center;
         gap: 0.5rem;
         padding: 0.4rem 0.95rem;
         border-radius: 999px;
-        background: rgba(255, 255, 255, 0.06);
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        color: #e2e8f0;
+        background: {t["card_bg"]};
+        border: 1px solid {t["card_border"]};
+        color: {t["text"]};
         font-size: 0.84rem;
         font-weight: 600;
         margin-bottom: 1rem;
-    }
+    }}
 
-    .hero-content {
+    .hero-content {{
         padding: 0.75rem 0.5rem;
         animation: fadeInUp 0.45s ease-out both;
-    }
-    /* Borderless left/right icon buttons inside the hero box */
-    button[kind="tertiary"] {
+    }}
+    button[kind="tertiary"] {{
         border: none !important;
         background: transparent !important;
         box-shadow: none !important;
-        color: #94a3b8 !important;
+        color: {t["muted"]} !important;
         font-size: 2rem !important;
         padding: 0.25rem !important;
-    }
-    button[kind="tertiary"]:hover {
-        color: #ffffff !important;
+    }}
+    button[kind="tertiary"]:hover {{
+        color: {t["text"]} !important;
         background: transparent !important;
-    }
-    .timeline-marker {
+    }}
+    .timeline-marker {{
         display: flex;
         align-items: center;
         gap: 0.55rem;
         font-size: 0.85rem;
         font-weight: 600;
-        color: #cbd5e1;
+        color: {t["muted"]};
         margin-bottom: 0.65rem;
-    }
-    .timeline-dot {
+    }}
+    .timeline-dot {{
         width: 8px;
         height: 8px;
         border-radius: 50%;
-        background: #f5c518;
-    }
-    .hero-title-row {
+        background: {t["accent"]};
+    }}
+    .hero-title-row {{
         display: flex;
         align-items: flex-start;
         gap: 1rem;
         margin-bottom: 0.55rem;
-    }
-    .hero-index {
+    }}
+    .hero-index {{
         font-size: 3.2rem;
         font-weight: 200;
         line-height: 0.95;
-        color: rgba(255, 255, 255, 0.85);
-    }
-    .hero-movie-title {
+        color: {t["muted"]};
+    }}
+    .hero-movie-title {{
         font-size: 2rem;
         font-weight: 700;
         line-height: 1.15;
-        color: #ffffff;
+        color: {t["text"]};
         margin: 0;
-    }
-    .spec-badge {
+    }}
+    .spec-badge {{
         display: inline-block;
         padding: 0.14rem 0.5rem;
         margin-right: 0.35rem;
         border-radius: 4px;
         font-size: 0.7rem;
         font-weight: 600;
-        border: 1px solid rgba(255, 255, 255, 0.24);
-        color: #cbd5e1;
-        background: rgba(255, 255, 255, 0.04);
-    }
-    .hero-overview {
-        color: #94a3b8;
+        border: 1px solid {t["card_border"]};
+        color: {t["text"]};
+        background: {t["card_bg"]};
+    }}
+    .hero-overview {{
+        color: {t["muted"]};
         font-size: 0.94rem;
         line-height: 1.55;
         margin-top: 0.8rem;
         max-width: 600px;
-    }
+    }}
 
-    .poster-wrap {
+    .poster-wrap {{
         animation: fadeInUp 0.45s ease-out both;
-    }
-    .poster-num {
+    }}
+    .poster-num {{
         font-size: 0.78rem;
         font-weight: 600;
-        color: #94a3b8;
+        color: {t["muted"]};
         margin-bottom: 0.35rem;
-    }
-    .poster-card {
+    }}
+    .poster-card {{
         border-radius: 12px;
         padding: 1rem 0.85rem;
         height: 195px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        background: rgba(255, 255, 255, 0.025);
-        border: 1px dashed rgba(255, 255, 255, 0.2);
+        background: {t["card_bg"]};
+        border: 1px dashed {t["card_border"]};
         transition: transform 0.2s ease, border-color 0.2s ease;
         margin-bottom: 0.45rem;
-    }
-    .poster-card:hover {
+    }}
+    .poster-card:hover {{
         transform: translateY(-4px);
-        border-color: #f5c518;
-    }
-    .poster-card-active {
-        border: 1.5px solid #f5c518;
-    }
-    .poster-tag {
+        border-color: {t["accent"]};
+    }}
+    .poster-card-active {{
+        border: 1.5px solid {t["accent"]};
+    }}
+    .poster-tag {{
         align-self: flex-end;
         font-size: 0.65rem;
         font-weight: 700;
         letter-spacing: 0.05em;
         padding: 0.16rem 0.42rem;
         border-radius: 4px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
-        color: #cbd5e1;
-    }
-    .poster-title {
+        border: 1px solid {t["card_border"]};
+        color: {t["text"]};
+    }}
+    .poster-title {{
         font-size: 1rem;
         font-weight: 700;
-        color: #ffffff;
-    }
-    .poster-genres {
+        color: {t["text"]};
+    }}
+    .poster-genres {{
         font-size: 0.74rem;
-        color: #94a3b8;
+        color: {t["muted"]};
         margin-top: 0.25rem;
-    }
+    }}
 </style>
 """
 
@@ -306,7 +350,7 @@ def _render_hero_content(
                     <div style="margin-top: 0.45rem;">
                         <span class="spec-badge">{tag}</span>
                         {score_badge}
-                        <span style="color:#94a3b8; font-size:0.82rem;">{genres}</span>
+                        <span style="font-size:0.82rem; opacity:0.75;">{genres}</span>
                     </div>
                 </div>
             </div>
@@ -362,25 +406,64 @@ def _render_movie_grid(movies: list[dict[str, Any]], active_idx: int) -> None:
                     st.rerun()
 
 
-def _render_sidebar(api_online: bool, title_count: int) -> bool:
-    """Render sidebar controls and return auto_play."""
+def _render_sidebar(api_online: bool, title_count: int) -> str:
+    """Render left navigation bar and return selected page name."""
     with st.sidebar:
-        st.header("Controls")
+        st.header("Navigation")
+        page = st.radio(
+            "Go to",
+            options=["Dashboard", "Settings"],
+            label_visibility="collapsed",
+        )
+        st.divider()
         if api_online:
             st.success(f"API Connected ({title_count:,} movies)")
         else:
             st.info("Wireframe Mode (API Offline)")
 
+    return page
+
+
+def _render_settings_page(api_online: bool, title_count: int) -> None:
+    """Render theme, playback, API, and app details on the Settings page."""
+    st.title("Settings")
+
+    with st.container(border=True):
+        st.subheader("Appearance & Theme")
+        selected_theme = st.selectbox(
+            "Color theme",
+            options=list(THEMES.keys()),
+            index=list(THEMES.keys()).index(st.session_state.theme_name),
+        )
+        if selected_theme != st.session_state.theme_name:
+            st.session_state.theme_name = selected_theme
+            st.rerun()
+
+    with st.container(border=True):
+        st.subheader("Showcase Playback")
         auto_play = st.toggle(
             f"Auto-advance every {AUTO_SLIDE_SECONDS}s",
-            value=True,
+            value=st.session_state.auto_play,
         )
+        if auto_play != st.session_state.auto_play:
+            st.session_state.auto_play = auto_play
+            st.rerun()
 
-        if st.button("Refresh Movie List", use_container_width=True):
+    with st.container(border=True):
+        st.subheader("Backend & Cache")
+        st.text(f"API Base URL: {API_BASE_URL}")
+        st.text(f"Status: {'Connected' if api_online else 'Offline'} ({title_count:,} titles)")
+        if st.button("Refresh Movie List", use_container_width=False):
             fetch_titles.clear()
             st.rerun()
 
-    return auto_play
+    with st.container(border=True):
+        st.subheader("About")
+        st.markdown(
+            "- **App:** Smart Movie Recommender\n"
+            "- **Algorithm:** TF-IDF Vectorization + Cosine Similarity (2x genre weight)\n"
+            f"- **Streamlit Version:** `{st.__version__}`"
+        )
 
 
 def _render_showcase_carousel(
@@ -445,9 +528,13 @@ def main() -> None:
         page_title="Smart Movie Recommender",
         page_icon="🎬",
         layout="wide",
+        initial_sidebar_state="expanded",
     )
-    st.markdown(CINEMATIC_CSS, unsafe_allow_html=True)
 
+    if "theme_name" not in st.session_state:
+        st.session_state.theme_name = "Dark Cinema"
+    if "auto_play" not in st.session_state:
+        st.session_state.auto_play = True
     if "hero_idx" not in st.session_state:
         st.session_state.hero_idx = 0
     if "has_loaded" not in st.session_state:
@@ -457,9 +544,7 @@ def main() -> None:
     if "recommended_for" not in st.session_state:
         st.session_state.recommended_for = None
 
-    if not st.session_state.has_loaded:
-        _render_loading_animation()
-        st.session_state.has_loaded = True
+    st.markdown(_get_theme_css(st.session_state.theme_name), unsafe_allow_html=True)
 
     titles: list[str] = []
     api_error: str | None = None
@@ -471,7 +556,15 @@ def main() -> None:
         api_error = str(exc)
 
     api_online = api_error is None
-    auto_play = _render_sidebar(api_online=api_online, title_count=len(titles))
+    page = _render_sidebar(api_online=api_online, title_count=len(titles))
+
+    if page == "Settings":
+        _render_settings_page(api_online=api_online, title_count=len(titles))
+        return
+
+    if not st.session_state.has_loaded:
+        _render_loading_animation()
+        st.session_state.has_loaded = True
 
     if st.session_state.recommended_movies is not None:
         showcase_movies = st.session_state.recommended_movies
@@ -483,6 +576,7 @@ def main() -> None:
         section_label = "Top 5 Showcase"
         grid_heading = "Top 5 Movies"
 
+    auto_play = st.session_state.auto_play
     if auto_play:
         @st.fragment(run_every=AUTO_SLIDE_SECONDS)
         def _auto_carousel_fragment() -> None:
