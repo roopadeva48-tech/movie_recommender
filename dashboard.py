@@ -4,8 +4,10 @@ Run locally with:
     streamlit run dashboard.py
 """
 
+import base64
 import html
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
@@ -16,6 +18,18 @@ API_BASE_URL = "http://127.0.0.1:8000"
 REQUEST_TIMEOUT_SECONDS = 10
 AUTO_SLIDE_SECONDS = 3
 GRID_COLUMNS = 4
+STICKER_DIR = Path("assets/stickers")
+
+STICKER_PLACEMENTS: list[dict[str, str]] = [
+    {"file": "sticker_1.png", "side": "left", "top": "70px", "edge": "18px", "width": "115px", "rot": "-8deg"},
+    {"file": "sticker_3.png", "side": "left", "top": "295px", "edge": "14px", "width": "120px", "rot": "7deg"},
+    {"file": "sticker_4.png", "side": "left", "top": "520px", "edge": "22px", "width": "110px", "rot": "-6deg"},
+    {"file": "sticker_8.png", "side": "left", "top": "720px", "edge": "16px", "width": "125px", "rot": "5deg"},
+    {"file": "sticker_5.png", "side": "right", "top": "65px", "edge": "18px", "width": "120px", "rot": "8deg"},
+    {"file": "sticker_9.png", "side": "right", "top": "300px", "edge": "20px", "width": "105px", "rot": "-6deg"},
+    {"file": "sticker_6.png", "side": "right", "top": "535px", "edge": "18px", "width": "105px", "rot": "9deg"},
+    {"file": "sticker_10.png", "side": "right", "top": "725px", "edge": "16px", "width": "125px", "rot": "-5deg"},
+]
 
 
 def _build_wireframe_movies(count: int = 5, prefix: str = "Movie") -> list[dict[str, Any]]:
@@ -108,8 +122,8 @@ APP_CSS = """
         gap: 1.5rem;
     }
     .hero-photo-box {
-        width: 140px;
-        min-width: 140px;
+        width: 300px;
+        min-width: 300px;
         height: 195px;
         border-radius: 12px;
         border: 1px dashed rgba(255, 255, 255, 0.25);
@@ -254,6 +268,19 @@ APP_CSS = """
         font-size: 0.9rem;
         overflow: hidden;
     }
+    .side-sticker {
+        position: fixed;
+        pointer-events: none;
+        user-select: none;
+        z-index: 1;
+        opacity: 0.92;
+        filter: drop-shadow(0 10px 20px rgba(0, 0, 0, 0.65));
+    }
+    @media (max-width: 1440px) {
+        .side-sticker {
+            display: none;
+        }
+    }
     .poster-card:hover {
         transform: translateY(-4px);
         border-color: #f5c518;
@@ -348,6 +375,35 @@ def _render_loading_animation() -> None:
                 st.markdown('<div class="skeleton-card"></div>', unsafe_allow_html=True)
     time.sleep(0.6)
     placeholder.empty()
+
+
+@st.cache_data(show_spinner=False)
+def _load_sticker_data_uri(filename: str) -> str:
+    """Load a sticker PNG from assets/stickers as a base64 data URI."""
+    path = STICKER_DIR / filename
+    if not path.exists():
+        return ""
+    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
+    return f"data:image/png;base64,{encoded}"
+
+
+def _render_side_stickers() -> None:
+    """Render extracted cinema stickers in the empty left and right page margins."""
+    tags: list[str] = []
+    for item in STICKER_PLACEMENTS:
+        uri = _load_sticker_data_uri(item["file"])
+        if not uri:
+            continue
+        side_prop = f'{item["side"]}: {item["edge"]};'
+        style = (
+            f'top: {item["top"]}; {side_prop} width: {item["width"]}; '
+            f'transform: rotate({item["rot"]});'
+        )
+        tags.append(
+            f'<img src="{uri}" class="side-sticker" style="{style}" alt="" />'
+        )
+    if tags:
+        st.markdown("".join(tags), unsafe_allow_html=True)
 
 
 def _get_poster_url(movie: dict[str, Any]) -> str:
@@ -577,6 +633,7 @@ def main() -> None:
         initial_sidebar_state="collapsed",
     )
     st.markdown(APP_CSS, unsafe_allow_html=True)
+    _render_side_stickers()
 
     if "hero_idx" not in st.session_state:
         st.session_state.hero_idx = 0
