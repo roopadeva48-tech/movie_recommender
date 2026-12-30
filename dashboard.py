@@ -40,24 +40,6 @@ STICKER_SETS: list[list[dict[str, str]]] = [
 ]
 
 
-def _build_wireframe_movies(count: int = 5, prefix: str = "Movie") -> list[dict[str, Any]]:
-    """Build neutral wireframe placeholder items (Movie 1..Movie N)."""
-    return [
-        {
-            "movie_id": f"ID-{i:03d}",
-            "title": f"{prefix} {i}",
-            "genres": "Genre 1  Genre 2",
-            "director": "Director Name",
-            "rating": "-- / 10",
-            "overview": f"Wireframe plot overview placeholder for {prefix} {i}.",
-            "poster_url": "",
-            "match_score": None,
-            "tag": "WIREFRAME",
-        }
-        for i in range(1, count + 1)
-    ]
-
-
 APP_CSS = """
 <style>
     /* Hide top Streamlit bar, Deploy button, menu, and sidebar */
@@ -436,21 +418,23 @@ def _render_hero_content(
     section_label: str,
 ) -> None:
     """Render the featured movie details with poster/photo slot inside the hero box."""
-    title = html.escape(str(movie.get("title", "Movie")))
-    genres = html.escape(str(movie.get("genres", "Genre 1  Genre 2")).strip())
-    overview = html.escape(str(movie.get("overview", "")).strip())
-    tag = html.escape(str(movie.get("tag", "WIREFRAME")))
+    title = html.escape(str(movie.get("title", "Untitled")))
+    genres = html.escape(str(movie.get("genres", "")).strip() or "Uncategorized")
+    overview = html.escape(
+        str(movie.get("overview", "")).strip() or "No plot overview available."
+    )
+    tag = html.escape(str(movie.get("tag", "MATCH")))
     poster_url = _get_poster_url(movie)
     score = movie.get("match_score")
     score_badge = (
         f'<span class="spec-badge">{float(score):.1f}% Match</span>'
         if score is not None
-        else '<span class="spec-badge">Score: --.-%</span>'
+        else ""
     )
     photo_inner = (
         f'<img src="{html.escape(poster_url)}" alt="{title}" />'
         if poster_url
-        else "<span>Movie Photo<br/>Placeholder</span>"
+        else "<span>No Poster<br/>Available</span>"
     )
 
     st.markdown(
@@ -493,13 +477,13 @@ def _render_movie_grid(
         row_items = list(enumerate(movies))[row_start : row_start + GRID_COLUMNS]
         cols = st.columns(GRID_COLUMNS, gap="medium")
         for pos, (col, (idx, movie)) in enumerate(zip(cols, row_items)):
-            title = html.escape(str(movie.get("title", f"Movie {idx + 1}")))
-            genres = html.escape(str(movie.get("genres", "Genre 1 · Genre 2")))
+            title = html.escape(str(movie.get("title", "Untitled")))
+            genres = html.escape(str(movie.get("genres", "")).strip() or "Uncategorized")
             score = movie.get("match_score")
             badge_text = (
                 f"{float(score):.1f}% Match"
                 if score is not None
-                else str(movie.get("tag", "WIREFRAME"))
+                else str(movie.get("tag", "MATCH"))
             )
             is_active = idx == active_idx
             active_class = "poster-card-active" if is_active else ""
@@ -515,7 +499,7 @@ def _render_movie_grid(
             photo_inner = (
                 f'<img src="{html.escape(poster_url)}" alt="{title}" />'
                 if poster_url
-                else "<span>Movie Photo</span>"
+                else "<span>No Poster</span>"
             )
 
             with col:
@@ -548,13 +532,10 @@ def _render_movie_details_page(movie: dict[str, Any], idx: int) -> None:
             del st.query_params["movie_idx"]
         st.rerun()
 
-    title = str(movie.get("title", f"Movie {idx + 1}"))
-    movie_id = str(movie.get("movie_id") or movie.get("id") or f"ID-{idx + 1:03d}")
-    genres = str(movie.get("genres", "N/A"))
-    director = str(movie.get("director", "N/A"))
-    rating = str(movie.get("rating") or movie.get("vote_average") or "-- / 10")
+    title = str(movie.get("title", "Untitled"))
+    genres = str(movie.get("genres", "")).strip() or "Uncategorized"
     match_score = movie.get("match_score")
-    overview = str(movie.get("overview", "No plot overview available."))
+    overview = str(movie.get("overview", "")).strip() or "No plot overview available."
     poster_url = _get_poster_url(movie)
 
     st.title(title)
@@ -566,26 +547,21 @@ def _render_movie_details_page(movie: dict[str, Any], idx: int) -> None:
                 st.image(poster_url, use_container_width=True)
             else:
                 st.markdown(
-                    '<div class="detail-photo-box">Movie Photo Placeholder</div>',
+                    '<div class="detail-photo-box">No Poster Available</div>',
                     unsafe_allow_html=True,
                 )
 
         with info_col:
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Movie ID", movie_id)
-            c2.metric("Genre", genres.split()[0] if genres.strip() else "N/A")
-            c3.metric("Director", director)
-            c4.metric(
-                "Rating",
-                f"{rating}" if match_score is None else f"{rating} ({float(match_score):.1f}% Match)",
+            c1, c2 = st.columns(2)
+            c1.metric("Rank", f"#{idx + 1}")
+            c2.metric(
+                "Match Score",
+                f"{float(match_score):.1f}%" if match_score is not None else "N/A",
             )
 
             st.divider()
             st.markdown(f"**Movie Name:** {title}")
-            st.markdown(f"**Movie ID:** `{movie_id}`")
-            st.markdown(f"**Genre:** {genres}")
-            st.markdown(f"**Director:** {director}")
-            st.markdown(f"**Rating:** {rating}")
+            st.markdown(f"**Genres:** {genres}")
             st.markdown(f"**Overview:** {overview}")
 
 
@@ -664,13 +640,35 @@ def main() -> None:
     if "recommended_for" not in st.session_state:
         st.session_state.recommended_for = None
 
+    titles: list[str] = []
     api_error: str | None = None
     try:
-        fetch_titles()
+        titles = fetch_titles()
     except requests.RequestException as exc:
-        api_error = f"API offline at `{API_BASE_URL}` ({exc})."
+        api_error = (
+            f"Could not reach the backend API at `{API_BASE_URL}`. "
+            f"Start it with `uvicorn api:app --reload`.\n\nDetails: {exc}"
+        )
     except RuntimeError as exc:
         api_error = str(exc)
+
+    if api_error:
+        st.error(api_error)
+        return
+    if not titles:
+        st.error("The backend API returned an empty movie list.")
+        return
+
+    def _clean_recs(matched_movie: str, raw_recs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        seen: set[str] = {matched_movie.strip().lower()}
+        cleaned: list[dict[str, Any]] = []
+        for rec in raw_recs:
+            rec_title = str(rec.get("title", "")).strip()
+            key = rec_title.lower()
+            if rec_title and key not in seen:
+                seen.add(key)
+                cleaned.append({**rec, "tag": "MATCH"})
+        return cleaned
 
     # Restore query-based recommendations if returning from a card link
     qp_query = st.query_params.get("q")
@@ -679,57 +677,59 @@ def main() -> None:
             qp_count = max(1, min(20, int(st.query_params.get("n", 5))))
         except ValueError:
             qp_count = 5
-        if api_error:
-            st.session_state.recommended_movies = _build_wireframe_movies(
-                qp_count,
-                prefix="Recommendation",
+        try:
+            res = fetch_recommendations(qp_query, top_n=qp_count)
+            matched = str(res.get("movie", qp_query))
+            st.session_state.recommended_movies = _clean_recs(
+                matched, res.get("recommendations", [])
             )
-            st.session_state.recommended_for = str(qp_query)
-        else:
-            try:
-                res = fetch_recommendations(str(qp_query), top_n=qp_count)
-                st.session_state.recommended_movies = [
-                    {**r, "tag": "MATCH"} for r in res.get("recommendations", [])
-                ]
-                st.session_state.recommended_for = str(res.get("movie", qp_query))
-            except (requests.RequestException, RuntimeError):
-                pass
+            st.session_state.recommended_for = matched
+        except (requests.RequestException, RuntimeError) as exc:
+            st.error(str(exc))
+            return
 
-    if st.session_state.recommended_movies is not None:
-        showcase_movies = st.session_state.recommended_movies
-        matched_name = st.session_state.recommended_for or "Your Movie"
-        section_label = f"Recommended for {matched_name}"
-        grid_heading = f"Recommended Movies for {matched_name}"
-    else:
-        showcase_movies = _build_wireframe_movies(5)
-        section_label = "Top 5 Showcase"
-        grid_heading = "Top 5 Movies"
+    showcase_movies = st.session_state.recommended_movies or []
+    matched_name = st.session_state.recommended_for or ""
+    section_label = f"Recommended for {matched_name}"
+    grid_heading = f"Recommended Movies for {matched_name}"
 
     # Dedicated Movie Details page when a card is clicked
     if "movie_idx" in st.query_params:
+        if not showcase_movies:
+            st.info("No movie details available to display.")
+            return
         try:
             detail_idx = int(st.query_params["movie_idx"]) % len(showcase_movies)
-        except (ValueError, ZeroDivisionError):
+        except ValueError:
             detail_idx = 0
         _render_movie_details_page(showcase_movies[detail_idx], detail_idx)
         return
 
-    if not st.session_state.has_loaded:
-        _render_loading_animation()
-        st.session_state.has_loaded = True
+    if not showcase_movies:
+        st.title("🎬 Smart Movie Recommender")
+        st.caption("Select a movie below and click Recommend to discover similar titles.")
+    else:
+        if not st.session_state.has_loaded:
+            _render_loading_animation()
+            st.session_state.has_loaded = True
 
-    @st.fragment(run_every=AUTO_SLIDE_SECONDS)
-    def _auto_carousel_fragment() -> None:
-        _render_hero_box(showcase_movies, section_label=section_label)
+        @st.fragment(run_every=AUTO_SLIDE_SECONDS)
+        def _auto_carousel_fragment() -> None:
+            _render_hero_box(showcase_movies, section_label=section_label)
 
-    _auto_carousel_fragment()
+        _auto_carousel_fragment()
 
-    # User input directly under the hero box: 1) Movie name, 2) Count, 3) Recommend
+    # User input: 1) Movie name, 2) Count, 3) Recommend
     name_col, count_col, btn_col = st.columns([3.5, 1.3, 1.2], vertical_alignment="bottom")
     with name_col:
-        user_movie = st.text_input(
-            "Enter a movie name",
-            placeholder="Type a movie title (e.g. The Dark Knight)",
+        user_movie = (
+            st.selectbox(
+                "Choose a movie name",
+                options=titles,
+                index=None,
+                placeholder="Type to search (e.g. Butterfly, Goal, Traffic)...",
+            )
+            or ""
         )
     with count_col:
         top_n = st.number_input(
@@ -749,24 +749,11 @@ def main() -> None:
     if recommend_clicked:
         cleaned_movie = user_movie.strip()
         if not cleaned_movie:
-            st.warning("Please enter a movie name.")
-        elif api_error:
-            st.warning(
-                f"API offline at `{API_BASE_URL}` — showing {int(top_n)} wireframe "
-                f"recommendations for '{cleaned_movie}'."
-            )
-            st.session_state.recommended_movies = _build_wireframe_movies(
-                int(top_n),
-                prefix="Recommendation",
-            )
-            st.session_state.recommended_for = cleaned_movie
-            st.session_state.hero_idx = 0
-            st.session_state.skip_next_auto = True
-            st.rerun()
+            st.warning("Please select a movie name.")
         else:
             try:
-                with st.spinner(f"Finding top {int(top_n)} matches for '{cleaned_movie}'..."):
-                    result = fetch_recommendations(cleaned_movie, top_n=int(top_n))
+                with st.spinner(f"Finding top {top_n} matches for '{cleaned_movie}'..."):
+                    result = fetch_recommendations(cleaned_movie, top_n=top_n)
             except requests.RequestException as exc:
                 st.error(f"Connection error while fetching recommendations: {exc}")
                 return
@@ -775,16 +762,7 @@ def main() -> None:
                 return
 
             matched_movie = str(result.get("movie", cleaned_movie))
-            raw_recommendations = result.get("recommendations", [])
-
-            seen_titles: set[str] = {matched_movie.strip().lower()}
-            recommendations: list[dict[str, Any]] = []
-            for rec in raw_recommendations:
-                rec_title = str(rec.get("title", "")).strip()
-                key = rec_title.lower()
-                if rec_title and key not in seen_titles:
-                    seen_titles.add(key)
-                    recommendations.append({**rec, "tag": "MATCH"})
+            recommendations = _clean_recs(matched_movie, result.get("recommendations", []))
 
             if not recommendations:
                 st.info(f"No recommendations found for **{matched_movie}**.")
@@ -793,6 +771,8 @@ def main() -> None:
                 st.session_state.recommended_for = matched_movie
                 st.session_state.hero_idx = 0
                 st.session_state.skip_next_auto = True
+                st.query_params["q"] = matched_movie
+                st.query_params["n"] = str(top_n)
                 st.rerun()
 
     if len(showcase_movies) > 1:
