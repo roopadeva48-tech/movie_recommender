@@ -15,6 +15,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
+from poster_fetcher import attach_posters
+
 API_BASE_URL = "http://127.0.0.1:8000"
 CLEAN_DATA_PATH = Path("data/clean_movies.csv")
 REQUEST_TIMEOUT_SECONDS = 10
@@ -133,6 +135,7 @@ APP_CSS = """
         width: 100%;
         height: 100%;
         object-fit: cover;
+        object-position: top center;
         display: block;
     }
     button[kind="tertiary"] {
@@ -244,6 +247,7 @@ APP_CSS = """
         width: 100%;
         height: 100%;
         object-fit: cover;
+        object-position: top center;
         display: block;
     }
     .detail-photo-box {
@@ -342,8 +346,16 @@ def _load_local_recommender() -> tuple[pd.DataFrame, Any] | None:
     df = pd.read_csv(CLEAN_DATA_PATH).fillna("")
     if df.empty or "title" not in df.columns:
         return None
-    genres = df["genres"].astype(str) if "genres" in df.columns else ""
-    overview = df["overview"].astype(str) if "overview" in df.columns else ""
+    genres = (
+        df["genres"].astype(str)
+        if "genres" in df.columns
+        else pd.Series("", index=df.index, dtype="str")
+    )
+    overview = (
+        df["overview"].astype(str)
+        if "overview" in df.columns
+        else pd.Series("", index=df.index, dtype="str")
+    )
     text = (genres + " ") * 2 + overview
     try:
         from sklearn.feature_extraction.text import TfidfVectorizer
@@ -356,7 +368,7 @@ def _load_local_recommender() -> tuple[pd.DataFrame, Any] | None:
         matrix = vectorizer.fit_transform(text)
         return df, matrix
     except ImportError:
-        return df, text.tolist()
+        return df, list(text)
 
 
 def _local_recommend(title: str, top_n: int = 5) -> dict[str, Any]:
@@ -643,7 +655,7 @@ def _render_hero_box(
     showcase_movies: list[dict[str, Any]],
     section_label: str,
 ) -> None:
-    """Render the auto-advancing hero box with left/right borderless icons."""
+    """"""
     count = len(showcase_movies)
     if count == 0:
         return
@@ -747,9 +759,13 @@ def main() -> None:
                 cleaned.append({**rec, "tag": "MATCH"})
         return cleaned
 
-    # Restore query-based recommendations if returning from a card link
+    # Only restore from query params when opening a movie card detail link
     qp_query = st.query_params.get("q")
-    if qp_query and st.session_state.recommended_movies is None:
+    if (
+        qp_query
+        and "movie_idx" in st.query_params
+        and st.session_state.recommended_movies is None
+    ):
         try:
             qp_count = max(1, min(8, int(st.query_params.get("n", 5))))
         except ValueError:
@@ -761,13 +777,19 @@ def main() -> None:
                 else fetch_recommendations(qp_query, top_n=qp_count)
             )
             matched = str(res.get("movie", qp_query))
-            st.session_state.recommended_movies = _clean_recs(
-                matched, res.get("recommendations", [])
+            st.session_state.recommended_movies = attach_posters(
+                _clean_recs(matched, res.get("recommendations", []))
             )
             st.session_state.recommended_for = matched
         except (requests.RequestException, RuntimeError) as exc:
             st.error(str(exc))
             return
+
+    # Keep the main dashboard URL free of ?q=/?n= so refreshing starts clean
+    if "movie_idx" not in st.query_params:
+        for param in ("q", "n"):
+            if param in st.query_params:
+                del st.query_params[param]
 
     showcase_movies = st.session_state.recommended_movies or []
     matched_name = st.session_state.recommended_for or ""
@@ -852,12 +874,12 @@ def main() -> None:
             if not recommendations:
                 st.info(f"No recommendations found for **{matched_movie}**.")
             else:
+                with st.spinner("Fetching movie posters..."):
+                    recommendations = attach_posters(recommendations)
                 st.session_state.recommended_movies = recommendations
                 st.session_state.recommended_for = matched_movie
                 st.session_state.hero_idx = 0
                 st.session_state.skip_next_auto = True
-                st.query_params["q"] = matched_movie
-                st.query_params["n"] = str(top_n)
                 st.rerun()
 
     if len(showcase_movies) > 1:
