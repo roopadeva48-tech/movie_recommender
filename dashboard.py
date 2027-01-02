@@ -15,6 +15,8 @@ import pandas as pd
 import requests
 import streamlit as st
 
+from poster_fetcher import attach_posters
+
 API_BASE_URL = "http://127.0.0.1:8000"
 CLEAN_DATA_PATH = Path("data/clean_movies.csv")
 REQUEST_TIMEOUT_SECONDS = 10
@@ -133,6 +135,7 @@ APP_CSS = """
         width: 100%;
         height: 100%;
         object-fit: cover;
+        object-position: top center;
         display: block;
     }
     button[kind="tertiary"] {
@@ -244,6 +247,7 @@ APP_CSS = """
         width: 100%;
         height: 100%;
         object-fit: cover;
+        object-position: top center;
         display: block;
     }
     .detail-photo-box {
@@ -457,32 +461,48 @@ def _get_reload_counter() -> dict[str, int]:
 
 @st.cache_data(show_spinner=False)
 def _load_sticker_data_uri(filename: str) -> str:
-    """Load a sticker PNG from assets/stickers as a base64 data URI."""
-    path = STICKER_DIR / filename
-    if not path.exists():
-        return ""
-    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f"data:image/png;base64,{encoded}"
+    """Load a sticker (preferring lightweight WebP) as a base64 data URI."""
+    raw_path = STICKER_DIR / filename
+    webp_path = raw_path.with_suffix(".webp")
+    if webp_path.exists():
+        encoded = base64.b64encode(webp_path.read_bytes()).decode("ascii")
+        return f"data:image/webp;base64,{encoded}"
+    if raw_path.exists():
+        encoded = base64.b64encode(raw_path.read_bytes()).decode("ascii")
+        return f"data:image/png;base64,{encoded}"
+    return ""
+
+
+@st.cache_resource(show_spinner=False)
+def _get_stickers_html(set_idx: int) -> str:
+    """Pre-build and cache the full side-sticker HTML for instant page reloads."""
+    n_sets = len(STICKER_SETS)
+    for offset in range(n_sets):
+        placements = STICKER_SETS[(set_idx + offset) % n_sets]
+        tags: list[str] = []
+        for item in placements:
+            uri = _load_sticker_data_uri(item["file"])
+            if not uri:
+                continue
+            side_prop = f'{item["side"]}: {item["edge"]};'
+            style = (
+                f'top: {item["top"]}; {side_prop} width: {item["width"]}; '
+                f'transform: rotate({item["rot"]});'
+            )
+            tags.append(
+                f'<img src="{uri}" class="side-sticker" style="{style}" '
+                f'loading="eager" decoding="async" alt="" />'
+            )
+        if tags:
+            return "".join(tags)
+    return ""
 
 
 def _render_side_stickers(set_idx: int) -> None:
-    """Render the active set of cinema stickers in the left and right page margins."""
-    placements = STICKER_SETS[set_idx % len(STICKER_SETS)]
-    tags: list[str] = []
-    for item in placements:
-        uri = _load_sticker_data_uri(item["file"])
-        if not uri:
-            continue
-        side_prop = f'{item["side"]}: {item["edge"]};'
-        style = (
-            f'top: {item["top"]}; {side_prop} width: {item["width"]}; '
-            f'transform: rotate({item["rot"]});'
-        )
-        tags.append(
-            f'<img src="{uri}" class="side-sticker" style="{style}" alt="" />'
-        )
-    if tags:
-        st.markdown("".join(tags), unsafe_allow_html=True)
+    """Render pre-cached cinema stickers in the left and right page margins."""
+    markup = _get_stickers_html(set_idx)
+    if markup:
+        st.markdown(markup, unsafe_allow_html=True)
 
 
 def _get_poster_url(movie: dict[str, Any]) -> str:
@@ -651,7 +671,7 @@ def _render_hero_box(
     showcase_movies: list[dict[str, Any]],
     section_label: str,
 ) -> None:
-    """Render the auto-advancing hero box with left/right borderless icons."""
+    """"""
     count = len(showcase_movies)
     if count == 0:
         return
@@ -763,7 +783,7 @@ def main() -> None:
         and st.session_state.recommended_movies is None
     ):
         try:
-            qp_count = max(1, min(20, int(st.query_params.get("n", 5))))
+            qp_count = max(1, min(8, int(st.query_params.get("n", 5))))
         except ValueError:
             qp_count = 5
         try:
@@ -773,8 +793,8 @@ def main() -> None:
                 else fetch_recommendations(qp_query, top_n=qp_count)
             )
             matched = str(res.get("movie", qp_query))
-            st.session_state.recommended_movies = _clean_recs(
-                matched, res.get("recommendations", [])
+            st.session_state.recommended_movies = attach_posters(
+                _clean_recs(matched, res.get("recommendations", []))
             )
             st.session_state.recommended_for = matched
         except (requests.RequestException, RuntimeError) as exc:
@@ -834,7 +854,7 @@ def main() -> None:
         top_n = st.number_input(
             "Recommended count",
             min_value=1,
-            max_value=20,
+            max_value=8,
             value=5,
             step=1,
         )
@@ -870,6 +890,8 @@ def main() -> None:
             if not recommendations:
                 st.info(f"No recommendations found for **{matched_movie}**.")
             else:
+                with st.spinner("Fetching movie posters..."):
+                    recommendations = attach_posters(recommendations)
                 st.session_state.recommended_movies = recommendations
                 st.session_state.recommended_for = matched_movie
                 st.session_state.hero_idx = 0
