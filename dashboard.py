@@ -461,32 +461,48 @@ def _get_reload_counter() -> dict[str, int]:
 
 @st.cache_data(show_spinner=False)
 def _load_sticker_data_uri(filename: str) -> str:
-    """Load a sticker PNG from assets/stickers as a base64 data URI."""
-    path = STICKER_DIR / filename
-    if not path.exists():
-        return ""
-    encoded = base64.b64encode(path.read_bytes()).decode("ascii")
-    return f"data:image/png;base64,{encoded}"
+    """Load a sticker (preferring lightweight WebP) as a base64 data URI."""
+    raw_path = STICKER_DIR / filename
+    webp_path = raw_path.with_suffix(".webp")
+    if webp_path.exists():
+        encoded = base64.b64encode(webp_path.read_bytes()).decode("ascii")
+        return f"data:image/webp;base64,{encoded}"
+    if raw_path.exists():
+        encoded = base64.b64encode(raw_path.read_bytes()).decode("ascii")
+        return f"data:image/png;base64,{encoded}"
+    return ""
+
+
+@st.cache_resource(show_spinner=False)
+def _get_stickers_html(set_idx: int) -> str:
+    """Pre-build and cache the full side-sticker HTML for instant page reloads."""
+    n_sets = len(STICKER_SETS)
+    for offset in range(n_sets):
+        placements = STICKER_SETS[(set_idx + offset) % n_sets]
+        tags: list[str] = []
+        for item in placements:
+            uri = _load_sticker_data_uri(item["file"])
+            if not uri:
+                continue
+            side_prop = f'{item["side"]}: {item["edge"]};'
+            style = (
+                f'top: {item["top"]}; {side_prop} width: {item["width"]}; '
+                f'transform: rotate({item["rot"]});'
+            )
+            tags.append(
+                f'<img src="{uri}" class="side-sticker" style="{style}" '
+                f'loading="eager" decoding="async" alt="" />'
+            )
+        if tags:
+            return "".join(tags)
+    return ""
 
 
 def _render_side_stickers(set_idx: int) -> None:
-    """Render the active set of cinema stickers in the left and right page margins."""
-    placements = STICKER_SETS[set_idx % len(STICKER_SETS)]
-    tags: list[str] = []
-    for item in placements:
-        uri = _load_sticker_data_uri(item["file"])
-        if not uri:
-            continue
-        side_prop = f'{item["side"]}: {item["edge"]};'
-        style = (
-            f'top: {item["top"]}; {side_prop} width: {item["width"]}; '
-            f'transform: rotate({item["rot"]});'
-        )
-        tags.append(
-            f'<img src="{uri}" class="side-sticker" style="{style}" alt="" />'
-        )
-    if tags:
-        st.markdown("".join(tags), unsafe_allow_html=True)
+    """Render pre-cached cinema stickers in the left and right page margins."""
+    markup = _get_stickers_html(set_idx)
+    if markup:
+        st.markdown(markup, unsafe_allow_html=True)
 
 
 def _get_poster_url(movie: dict[str, Any]) -> str:
